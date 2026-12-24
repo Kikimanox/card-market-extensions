@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.3.1
+- Without a login "Find the cheapest" works too, and the gold box says to log in instead of offering a cart button that cannot
+  work.
+
 ## 4.3.0
 - **What sellers write counts.** "Playsets only" means four at once: the best buy, the optimizer and the seller view only take
   fours from them, and the gold box says so when you would get more than you want. Reserved offers are never chosen. A

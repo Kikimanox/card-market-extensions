@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket Optimizer v2
 // @namespace    kiki.cardmarket.optimizer
-// @version      4.3.0
+// @version      4.3.1
 // @description  One Piece cards on Cardmarket: cheapest cart for a want list, real version and post on every offer, best buy for several copies, card languages on and off, want lists as a deck builder.
 // @homepageURL  https://github.com/Kikimanox/card-market-extensions
 // @supportURL   https://github.com/Kikimanox/card-market-extensions/issues
@@ -936,7 +936,7 @@ const CMC = (() => {
       if (r.status === 403 || challenged(html)) throw fail('check', MSG.check);
       if (!r.ok) throw fail('http', `${MSG.load} (Cardmarket answered ${r.status}.)`);
       const d = new DOMParser().parseFromString(html, 'text/html');
-      if (loggedOut(d)) throw fail('login', MSG.login);
+      if (loggedOut(d) && CM.loggedIn()) throw fail('login', MSG.login); // offers can be read without a login, too; but not when it got lost
       return d;
     }
     throw fail('slow', MSG.slow);
@@ -2150,7 +2150,7 @@ const OFFERS = (() => {
     // what sellers wrote and one should know before buying
     const says = plan.parts.map(p => { const l = [...p.take.keys()].map(row), four = l.find(x => x.lot > 1), least = Math.max(0, ...l.map(x => x.min || 0)), extra = CM.sum([...p.take.values()]) - p.n; return extra > 0 && four ? `${p.seller.name} only sells ${four.lot} at once, so you get ${extra} more than you want. It is still the cheapest way.` : least > p.cards + 0.004 ? `${p.seller.name} asks for an order of at least ${eur(least)}: "${l.find(x => x.min === least).note}"` : ''; }).filter(Boolean);
     const cards = plan.parts.flatMap(p => [...p.take].map(([id, k], i) => { const x = info.get(document.getElementById(id)) || {}; return `<button type="button" data-row="${esc(id)}" title="${esc(`${k} × ${eur(x.price)}${i ? '' : ` + ${eur(p.post)} post (${p.method.name})`}. Click to see the offer.`)}"><b>${k} ×</b> ${esc(p.seller.name)}${x.cond > 2 ? ` <em>${WORST[x.cond]}</em>` : ''} ${i ? '' : `<i>${eur(p.cost)}</i>`}</button>`; })).join('');
-    const button = deal.done ? `<a class="cm-bbgo" href="${CM.site()}/ShoppingCart"><b>Open my cart</b><small>${plural(got, 'card')} from ${from} added</small></a>` : deal.busy ? `<p class="cm-bbgo wait" role="status"><b>${esc(deal.busy)}</b><small>Please wait a moment</small></p>` : `<button type="button" class="cm-bbgo" data-fill><b>Put ${got === 1 ? 'it' : `these ${got}`} in my cart</b><small>from ${from}. Does not pay.</small></button>`;
+    const button = !CM.loggedIn() ? '<p class="cm-bbgo wait"><b>Log in to buy</b><small>only then Cardmarket says who ships to you</small></p>' : deal.done ? `<a class="cm-bbgo" href="${CM.site()}/ShoppingCart"><b>Open my cart</b><small>${plural(got, 'card')} from ${from} added</small></a>` : deal.busy ? `<p class="cm-bbgo wait" role="status"><b>${esc(deal.busy)}</b><small>Please wait a moment</small></p>` : `<button type="button" class="cm-bbgo" data-fill><b>Put ${got === 1 ? 'it' : `these ${got}`} in my cart</b><small>from ${from}. Does not pay.</small></button>`;
     const near = list.filter(p => p === plan || p === last || p.cost <= Math.max(last.cost * 1.35, last.cost + 1.5)); // twice the price for one letter less is no choice
     const fewer = near.length > 1 && !deal.done && !deal.busy ? `<span>Fewer packages?</span>${near.slice().reverse().map(p => `<button type="button" class="cm-bbp" data-packs="${p.packages}" aria-pressed="${p === plan}">${plural(p.packages, 'package')} <b>${cost(p)}</b>${p === last ? '' : ` <small>+${eur(p.cost - last.cost)}</small>`}</button>`).join('')}` : '';
     const else1 = !deal.done && !deal.busy ? others.filter(o => o.length).map(o => `<button type="button" class="cm-bbp cm-t${tone(o.to)}" data-sort="${o.to}">sent to ${esc(POST.COUNTRIES[o.to])} <b>${cost(o[o.length - 1])}</b></button>`).join('') : '';
@@ -2161,7 +2161,7 @@ const OFFERS = (() => {
   /* Puts the gold offers in the Cardmarket cart: the amount box is set and the row's own cart button pressed, one after the
      other. The little number on the cart has to grow each time, otherwise it stops and says so. */
   async function fill() {
-    const d = deal; if (!d || d.busy || d.done) return;
+    const d = deal; if (!d || d.busy || d.done || !CM.loggedIn()) return;
     if (busy) { busy.stop = true; CMC.stop(); }
     const list = [...gold]; let k = 0; d.said = '';
     for (const [row, n] of list) {
