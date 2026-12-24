@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.4.0
+- **A seller's page: what you see is what you get.** Every card has a checkbox, and the cart gets exactly what is shown and
+  ticked. A want list picked on top now leaves out all other cards, in the total too. Ticks and amounts survive a reload.
+- **Alt arts are not chosen by themselves** when a list takes any version and the plain card usually costs far less. They stand
+  in a group of their own, with the price of the plain card, and can be ticked.
+- All offers of a card stand together. When one is unticked, the next one offers the copies that are still missing.
+- The total and the button stay in view while scrolling. New: what the ticked cards usually cost, and whether the number of
+  cards or their worth makes the letter dear.
+- The last change is never lost when a page is left right after it, on a seller's page and in the want list editor.
+
 ## 4.3.1
 - Without a login "Find the cheapest" works too, and the gold box says to log in instead of offering a cart button that cannot
   work.

@@ -42,9 +42,10 @@ link above again, or use *Check for userscript updates* in Tampermonkey's menu.
 
 ### On a seller's page
 - **What does this seller have for you?** One button checks all your want lists at once and shows every card you want, with
-  its version, the price next to the usual price, how many you still need for which list, and the total with post. Change the
-  amounts if you like and put them in your cart. When fewer cards would travel for much less, it says so and picks the best
-  bargains for that letter. Cardmarket's own filter takes one list at a time.
+  its version, the price next to the usual price, how many you still need for which list, and the total with post. Every card
+  has a checkbox: the cart gets exactly what is shown and ticked. Dear alt arts are shown but not ticked when your list takes
+  any version. When fewer cards would travel for much less, it says so and picks the best bargains for that letter.
+  Cardmarket's own filter takes one list at a time.
 
 ### Everywhere
 - **Card languages on and off.** What is off is hidden in every list, never bought, and warned about in the cart. The switch

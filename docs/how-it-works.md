@@ -66,6 +66,12 @@ cheapest fitting offers are chosen first. The results of a shop are kept for hal
 makes the letter much dearer; when a smaller letter saves at least 1 €, the copies with the biggest advantage over the usual
 price that fit into it are offered as a choice.
 
+What goes into the cart is what is shown and ticked, nothing else: the picked list, the ticks and the numbers decide, and the
+total, the letter and the button are worked out from exactly that. A want without a version means the plain card, so another
+version is only ticked by itself when it costs at most as much more as the setting for alt arts allows. Ticks and numbers
+are kept with the result. A change right before the page is left goes through the tab's own storage, because the database may
+not finish in that moment.
+
 ## The optimizer (`search.js`, `core.js`)
 A deck of 14 different cards has thousands of offers. Reading them all takes hundreds of pages, and nearly all of it is of
 no use: dear cards are bought near the top of their list, cheap ones from sellers who already send a package.

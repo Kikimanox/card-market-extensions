@@ -24,6 +24,16 @@ const CM = (() => {
   }));
   const ask = (mode, f) => db().then(d => new Promise((res, rej) => { const t = d.transaction('kv', mode), r = f(t.objectStore('kv')); t.oncomplete = () => res(r.result); t.onerror = t.onabort = () => rej(t.error); }));
   const big = { get: k => ask('readonly', s => s.get(k)), set: (k, v) => ask('readwrite', s => s.put(v, k)), del: k => ask('readwrite', s => s.delete(k)) };
+  /* The last change before a page is left: the database may not finish in that moment, so the change also goes into the tab's
+     own storage, and the next page picks it up from there. null = nothing to keep. */
+  const late = {
+    set(k, v) { try { sessionStorage.setItem(`cm:late:${k}`, JSON.stringify(v)); } catch (e) { /* then only the database */ } (v ? big.set(k, v) : big.del(k)).catch(() => {}); },
+    async get(k) {
+      let t = null; try { t = sessionStorage.getItem(`cm:late:${k}`); sessionStorage.removeItem(`cm:late:${k}`); } catch (e) { /* same */ }
+      if (t === null) return big.get(k);
+      const v = JSON.parse(t); await (v ? big.set(k, v) : big.del(k)).catch(() => {}); return v;
+    },
+  };
   const getText = (url, timeout = 60000) => new Promise((res, rej) => GM_xmlhttpRequest({
     method: 'GET', url, timeout, onload: r => (r.status === 200 ? res(r.responseText) : rej(new Error('HTTP ' + r.status))), onerror: () => rej(new Error('network')), ontimeout: () => rej(new Error('timeout')),
   }));
@@ -129,5 +139,5 @@ const CM = (() => {
   // from the first moment on; once the page is there the rules move behind the site's own ones, which win otherwise
   const css = text => { const st = document.createElement('style'); st.textContent = text; (document.head || document.documentElement).append(st); ready(() => document.head.append(st)); return st; };
 
-  return { W, HOUR, DAY, $, $$, esc, num, eur, money, plural, sum, words, load, save, big, getText, flag, LANGS, ALSO, SWITCHES, MAIN, DEFAULTS, S, on, set, hidden, isOff, flip, shownLangs, hiddenNames, asiaOff, ready, loggedIn, game, site, keyed, put, css, productOf };
+  return { W, HOUR, DAY, $, $$, esc, num, eur, money, plural, sum, words, load, save, big, late, getText, flag, LANGS, ALSO, SWITCHES, MAIN, DEFAULTS, S, on, set, hidden, isOff, flip, shownLangs, hiddenNames, asiaOff, ready, loggedIn, game, site, keyed, put, css, productOf };
 })();

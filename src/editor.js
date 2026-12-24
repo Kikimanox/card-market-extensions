@@ -139,9 +139,11 @@ const LISTS = (() => {
   let saveDraft = null;
   function touched() { // after every change
     clearTimeout(saveDraft);
-    const id = E.id; saveDraft = setTimeout(() => { if (E && E.id === id) (plan().pages ? big.set(`draft:${id}`, { at: Date.now(), of: stamp(E.base), items: E.items }) : big.del(`draft:${id}`)).catch(() => {}); }, 400);
+    const id = E.id; saveDraft = setTimeout(() => { saveDraft = null; const d = E && E.id === id && draft(); if (d !== false) (d ? big.set(`draft:${id}`, d) : big.del(`draft:${id}`)).catch(() => {}); }, 400);
     draw();
   }
+  const draft = () => (plan().pages ? { at: Date.now(), of: stamp(E.base), items: E.items } : null);
+  addEventListener('pagehide', () => { if (saveDraft && E) { clearTimeout(saveDraft); saveDraft = null; CM.late.set(`draft:${E.id}`, draft()); } }); // left right after a change
   function step() { E.past.push(copyOf(E.items)); if (E.past.length > 60) E.past.shift(); }
   const mine = c => live().filter(x => cardOf(x) === c);
   function addCard(c, products = []) {
@@ -385,7 +387,7 @@ const LISTS = (() => {
     draw();
     recall(); remember(E.id, E.name, E.base);
     CAT.ready().then(() => { CMC.resolve(E.base); CMC.resolve(E.items); E.base.concat(E.items).forEach(x => { const c = cardOf(x); if (c) x.meta = c.meta; }); seek(); draw(); return CAT.details().catch(() => { noDetails = true; draw(); }); }, e => { error = e.message; draw(); });
-    big.get(`draft:${E.id}`).then(d => {
+    CM.late.get(`draft:${E.id}`).then(d => {
       if (!d || E.past.length || plan().pages) return;
       if (d.of === stamp(E.base)) { E.items = copyOf(d.items); note = 'Your changes from last time are back. They are not on Cardmarket yet.'; draw(); } else big.del(`draft:${E.id}`);
     }).catch(() => {});
