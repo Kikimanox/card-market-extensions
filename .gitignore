@@ -1,0 +1,25 @@
+# Nothing gets in unless it is listed here, so a new file can never be published by accident.
+/*
+
+!/.gitignore
+!/README.md
+!/CHANGELOG.md
+!/build.py
+!/cardmarket-optimizer-v2.user.js
+!/docs/
+!/src/
+!/test/
+/test/*
+!/test/test_best.js
+
+# never, wherever they are
+.env
+.env.*
+*.env
+**/.env
+*.pem
+*.key
+/src/shipping/
+/src/nofrench/
+/src/cards.txt
+__pycache__/
