@@ -2,12 +2,12 @@
    price, plus what is printed on the card (colour, cost, power...). Only public files, no Cardmarket page is opened:
    - downloads.s3.cardmarket.com: products, sealed products (they carry the names and regions of the sets), and the
      price guide that Cardmarket renews every night
-   - the official card list as github.com/buhbbl/punk-records keeps it (through jsDelivr): loaded once when want lists or
+   - the official card list as github.com/buhbbl/punk-records keeps it: loaded once when want lists or
      the quick search are used, then only new packs
    Kept in the browser's database, prices are renewed once a day in the background. */
 const CAT = (() => {
   const { HOUR, DAY, big, load, save, getText } = CM;
-  const FILES = 'https://downloads.s3.cardmarket.com/productCatalog/', PACKS = 'https://cdn.jsdelivr.net/gh/buhbbl/punk-records@main/english/';
+  const FILES = 'https://downloads.s3.cardmarket.com/productCatalog/', PACKS = ['https://raw.githubusercontent.com/buhbbl/punk-records/main/english/', 'https://cdn.jsdelivr.net/gh/buhbbl/punk-records@main/english/'];
   const CODE = /\(([A-Z]{1,4}\d{0,2}-\d{2,3}[A-Z]?)\)/;
   const ASIA = /non-english|asia region|\(japanese\)/i;
   // sets whose sealed products do not tell the name or the region: [name, Asian?]
@@ -146,15 +146,18 @@ const CAT = (() => {
   async function renew() { const r = await download(); await big.set('catalog', r).catch(() => {}); build(r, await big.get('details').catch(() => null)); P = Promise.resolve(api); renewed.forEach(f => f()); }
   // colour, cost, type... for the want lists and the quick search. All packs the first time, later only new ones
   let D = null;
+  async function pack(file) { let last; for (const from of PACKS) try { return JSON.parse(await getText(from + file, 30000)); } catch (e) { last = e; } throw last; }
   function details() {
     return (D = D || (async () => {
       await ready(); const old = await big.get('details').catch(() => null), have = new Set(old ? old.slice(0, old.indexOf('\n')).split(',') : []);
       if (have.size && Date.now() - load('cm:details', 0) < 4 * DAY) return api;
-      const list = JSON.parse(await getText(PACKS + 'packs.json')), ids = (Array.isArray(list) ? list : Object.values(list)).map(p => p.id).filter(id => !have.has(id));
-      save('cm:details', Date.now()); if (!ids.length) return api;
+      const list = await pack('packs.json'), ids = (Array.isArray(list) ? list : Object.values(list)).map(p => p.id).filter(id => !have.has(id));
+      if (!ids.length) { save('cm:details', Date.now()); return api; }
       const K = { Leader: 'L', Character: 'C', Event: 'E', Stage: 'S', Don: 'D' }, col = Object.fromEntries(Object.entries(COLOURS).map(([k, v]) => [v[0], k])), att = Object.fromEntries(Object.entries(ATTRS).map(([k, v]) => [v, k])), rar = Object.fromEntries(Object.entries(RARE).map(([k, v]) => [v.replace(' ', ''), k]));
-      const all = new Map(printed(old)), packs = [], next = ids.slice(), types = [], number = t => { let i = types.indexOf(t); if (i < 0) i = types.push(t) - 1; return i; };
-      await Promise.all(Array.from({ length: 6 }, async () => { for (let id; (id = next.shift());) packs.push([id, JSON.parse(await getText(`${PACKS}data/${id}.json`))]); }));
+      const all = new Map(printed(old)), packs = [], next = ids.slice(), types = []; let why = null; const number = t => { let i = types.indexOf(t); if (i < 0) i = types.push(t) - 1; return i; };
+      await Promise.all(Array.from({ length: 6 }, async () => { for (let id; (id = next.shift());) try { packs.push([id, await pack(`data/${id}.json`)]); } catch (e) { why = e; } }));
+      if (!packs.length) throw why; // one missing pack does not spoil the others, it is asked for again half an hour later
+      save('cm:details', Date.now() - (packs.length < ids.length ? 4 * DAY - HOUR / 2 : 0));
       for (const [, d] of packs.sort((a, b) => (a[0] < b[0] ? -1 : 1))) for (const c of Array.isArray(d) ? d : Object.values(d)) {
         const code = c.id.split('_')[0], text = `${c.effect || ''}${c.trigger ? ' [Trigger]' : ''}`;
         if (all.has(code) && c.id !== code) continue; // the plain print tells it best

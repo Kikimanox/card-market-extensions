@@ -308,7 +308,10 @@ const LISTS = (() => {
     const go = async () => {
       error = note = code = '';
       const r = await job('Opening the list', say => CMC.applyChanges(E.id, E.base, E.items, say), draw);
-      if (!r) return;
+      if (!r) { // some of it may be saved already
+        if (!code || code === 'form') { const said = error; await rebase(true); error = plan().pages ? `${/[.!?]$/.test(said) ? said : `${said}.`} What was saved before that counts, the rest is still marked here: press Save again.` : ''; note = plan().pages ? '' : 'Saved on Cardmarket.'; draw(); }
+        return;
+      }
       E.base = r.rows.map(x => Object.assign(x, { k: x.want }));
       // chosen versions are known better here than the list page can tell
       E.base.forEach(b => { const x = E.items.find(y => y.want === b.want); if (x && x.products && b.products === null) b.products = x.products.slice(); });
@@ -320,9 +323,11 @@ const LISTS = (() => {
     else go();
   }
   // somebody (another tab) changed the list: take the new version and put the changes made here on top of it
-  async function rebase() {
-    const got = await job('Loading the list again', () => CMC.wantsList(E.id), draw); if (!got) return;
+  async function rebase(quiet) {
+    const got = await job('Loading the list again', () => CMC.wantsList(E.id), draw); if (!got) return false;
     const was = new Map(E.base.map(b => [b.want, b])), mineNow = new Map(E.items.filter(x => x.want).map(x => [x.want, x])), base = got.rows.map(x => Object.assign(x, { k: x.want }));
+    // cards added from here a moment ago are on the list already
+    const taken = new Set(); E.items.filter(x => !x.want && x.n > 0).forEach(x => { const r = base.find(y => !was.has(y.want) && !taken.has(y.want) && CMC.sameCard(x, y)); if (r) { taken.add(r.want); mineNow.set(r.want, x); was.set(r.want, r); x.want = r.want; } });
     const items = copyOf(base).map(x => {
       const o = was.get(x.want), m = mineNow.get(x.want); if (!o) return x; // new on Cardmarket
       if (!m || m.n < 1) return Object.assign(x, { n: 0 });
@@ -332,7 +337,7 @@ const LISTS = (() => {
       return x;
     });
     E.past = []; E.base = base; E.items = items.concat(copyOf(E.items.filter(x => !x.want))); E.items.forEach(x => { const c = cardOf(x); if (c) x.meta = c.meta; });
-    error = code = ''; note = 'This is the list as it is on Cardmarket now, with your changes on top.'; touched();
+    if (!quiet) { error = code = ''; note = 'This is the list as it is on Cardmarket now, with your changes on top.'; } touched(); return true;
   }
   const acts = {
     reload: () => rebase(),

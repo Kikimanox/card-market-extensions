@@ -340,10 +340,12 @@ const CMC = (() => {
       choose(form.querySelector('select[name="minCondition"]'), [w.cond]);
       const price = form.querySelector('[name="wishPrice"]'); if (price) price.value = w.price ? asPrice(w.price) : '';
       await pace();
+      const old = new Set(d.querySelectorAll('.alert')), news = () => [...d.querySelectorAll('.alert')].filter(a => !old.has(a) && a.textContent.trim());
       form.querySelector('[type="submit"]').click();
-      const x = await waitFor(f, y => (y !== d ? y : null), 25000);
-      if (!x) throw fail('form', `Cardmarket did not confirm the change of ${w.name}.`);
+      const x = await waitFor(f, y => (y !== d || news().length ? y : null), 25000);
+      if (!x) throw fail('form', `Cardmarket did not confirm the change of ${bareName(w.name)}.`);
       if (loggedOut(x)) throw fail('login', MSG.login);
+      if (x === d && !news().some(a => /success/.test(a.className))) throw fail('form', `Cardmarket did not take ${bareName(w.name)}: ${news().map(a => a.textContent.trim().replace(/\s+/g, ' ')).join(' ')}`);
     } finally { f.remove(); }
   }
 
@@ -588,7 +590,7 @@ const CMC = (() => {
     return out;
   }
 
-  return { EN, HERE, CONDS, LANGS, NON_EU, off, keyOf, wantsRows, newList, addLines, planChanges, applyChanges, copyList, renameList, deleteList, plainName, begin, stop, seconds, sleep, list, dropFrame, shop, shopUrl, lists, wantsList, addPackage, inCart, cartTotal, cartCount, codeOf,
+  return { EN, HERE, CONDS, LANGS, NON_EU, off, keyOf, sameCard, wantsRows, newList, addLines, planChanges, applyChanges, copyList, renameList, deleteList, plainName, begin, stop, seconds, sleep, list, dropFrame, shop, shopUrl, lists, wantsList, addPackage, inCart, cartTotal, cartCount, codeOf,
     left: () => Math.max(0, HOURLY - recent()), freeAgain, history: { get: () => (recent(), opened), set: a => { opened = Array.isArray(a) ? a.slice() : []; } },
     get dest() { return dest; }, get pages() { return run; },
     _test: { PACE, cartCount, cartRows, listRows, shopRows, wantsTiles, wantsCards, listUrl, set(o) { Object.assign(PACE, o); tokens = PACE.burst; } } };

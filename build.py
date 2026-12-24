@@ -10,7 +10,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent
 OUT = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT
-VERSION = "4.1.0"
+VERSION = "4.1.1"
 NAME = "cardmarket-optimizer-v2.user.js"
 REPO = "https://github.com/Kikimanox/card-market-extensions"
 UPDATE = f"https://raw.githubusercontent.com/Kikimanox/card-market-extensions/main/{NAME}"
@@ -29,7 +29,7 @@ HEAD = {
     "noframes": "",
     "run-at": "document-start",
     "grant": ["GM_xmlhttpRequest", "GM_getValue", "GM_setValue", "GM_listValues", "GM_deleteValue", "GM_addValueChangeListener", "unsafeWindow"],
-    "connect": ["help.cardmarket.com", "downloads.s3.cardmarket.com", "cdn.jsdelivr.net"],
+    "connect": ["help.cardmarket.com", "downloads.s3.cardmarket.com", "cdn.jsdelivr.net", "raw.githubusercontent.com"],
 }
 
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.1.1
+- Fixed: card colours, costs and types did not load, so filters and stats in want lists stayed empty.
+- Fixed: the gold offers are really gold now, and "buy 2" no longer covers the price or squeezes the amount box.
+- "Keep looking" goes on by itself until no further offer can beat the best buy, and says how many it has looked at.
+- Plans with fewer packages are only offered when they do not cost much more.
+- Fixed: cards with brackets in their name and DON!! cards were added, but the save stopped there. If a save breaks off for
+  any reason, what is done counts as done and the rest can be saved again.
+
 ## 4.1.0
 - **Best buy in gold**: the cheapest way to get 1 to 8 copies of a card, post included, from one seller or a mix. Shows the
   alternatives with fewer packages, the total for a second country, and whether something further down could be cheaper.

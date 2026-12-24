@@ -49,7 +49,8 @@ Everything runs in your browser. There is no server and no tracking, and the scr
 | `www.cardmarket.com` | the pages you use, read with your own login |
 | `help.cardmarket.com` | Cardmarket's public table of shipping prices |
 | `downloads.s3.cardmarket.com` | Cardmarket's public product list and price guide |
-| `cdn.jsdelivr.net` | the solver and the official card list |
+| `cdn.jsdelivr.net` | the solver of the optimizer |
+| `raw.githubusercontent.com` | the official card list, and updates of this script |
 
 Settings stay in Tampermonkey, the card catalog and drafts of want lists in your browser's database.
 

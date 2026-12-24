@@ -173,7 +173,7 @@ const OFFERS = (() => {
   /* ---------- the best buy: as many copies as the bar says for the least money, post included ----------
      Worked out exactly (best.js) from the offers on the page, so sellers, languages, versions and conditions that are hidden
      never count, and it follows every change. Left out are sellers who do not ship there and those outside the EU whose import costs nobody can tell. */
-  let gold = new Map(), packs = 0, deal = null; // gold: row -> copies to buy there; packs: number of packages picked by hand
+  let digging = null, gold = new Map(), packs = 0, deal = null; // gold: row -> copies to buy there; packs: number of packages picked by hand
   const inCart = new Map(), lowest = new Map(); // offers put in the cart from here; cheapest post from anywhere, per country
   const goal = () => (dests().includes(S.sort) ? S.sort : dests()[0]);
   const moreButton = () => { const b = $('#loadMoreButton'); return b && !b.disabled && b.offsetParent !== null ? b : null; };
@@ -194,7 +194,7 @@ const OFFERS = (() => {
   async function bestBuy() { // -> row -> copies
     if (deal && (deal.busy || deal.done)) return gold;
     if (!S.best || !S.ship || !['card', 'product'].includes(KIND) || !rows().length || showsPost(rows()[0])) { deal = null; return new Map(); }
-    const to = goal(), [list, ...others] = await Promise.all([to, ...dests().filter(d => d !== to)].map(async d => Object.assign(await plansTo(d), { to: d }))), now = { to, list, others, n: S.cards, sure: null };
+    const to = goal(), [list, ...others] = await Promise.all([to, ...dests().filter(d => d !== to)].map(async d => Object.assign(await plansTo(d), { to: d }))), now = { to, list, others, n: S.cards, sure: null, count: rows().length };
     deal = now;
     const plan = list.find(p => p.packages === packs) || list[list.length - 1]; if (!plan) return new Map();
     now.plan = plan;
@@ -221,15 +221,32 @@ const OFFERS = (() => {
     const at = $('#cm-bar'); let el = $('#cm-best');
     if (!deal || !at || !S.best) { if (el) el.remove(); return; }
     if (!el) { el = document.createElement('section'); el.id = 'cm-best'; el.setAttribute('aria-label', 'Best buy'); at.after(el); }
-    const { to, list, others, plan, n, sure } = deal, where = esc(POST.COUNTRIES[to]), more = moreButton(), deeper = `<button type="button" class="cm-link" data-deeper>Show more offers</button>`;
+    const { to, list, others, plan, n, sure } = deal, where = esc(POST.COUNTRIES[to]), more = moreButton(), seen = `${rows().length} offers`,
+      deeper = digging ? `<span class="cm-bbn" role="status"><i class="cm-spin"></i>${seen} looked at, going on…</span><button type="button" class="cm-bbd" data-enough>${digging.stop ? 'Stopping…' : 'Stop'}</button>` : `<button type="button" class="cm-bbd" data-deeper title="Loads more offers until none of them could be cheaper any more">Keep looking</button>`;
     if (!plan) { CM.put(el, `<p><b>These offers have only ${plural(list.copies, 'copy', 'copies')} for ${where}, you want ${n}.</b> ${more ? deeper : ''}</p>`); return; }
     const from = plural(plan.packages, 'seller'), cost = p => eur(p.cost), last = list[list.length - 1];
     const cards = plan.parts.flatMap(p => [...p.take].map(([id, k], i) => { const x = info.get(document.getElementById(id)) || {}; return `<button type="button" data-row="${esc(id)}" title="${esc(`${k} × ${eur(x.price)}${i ? '' : ` + ${eur(p.post)} post (${p.method.name})`}. Click to see the offer.`)}"><b>${k} ×</b> ${esc(p.seller.name)}${x.cond > 2 ? ` <em>${WORST[x.cond]}</em>` : ''} ${i ? '' : `<i>${eur(p.cost)}</i>`}</button>`; })).join('');
     const button = deal.done ? `<a class="cm-bbgo" href="${CM.site()}/ShoppingCart"><b>Open my cart</b><small>${plural(n, 'card')} from ${from} added</small></a>` : deal.busy ? `<p class="cm-bbgo wait" role="status"><b>${esc(deal.busy)}</b><small>Please wait a moment</small></p>` : `<button type="button" class="cm-bbgo" data-fill><b>Put ${n === 1 ? 'it' : `these ${n}`} in my cart</b><small>from ${from}. Does not pay.</small></button>`;
-    const fewer = list.length > 1 && !deal.done && !deal.busy ? `<span>Fewer packages?</span>${list.slice().reverse().map(p => `<button type="button" class="cm-bbp" data-packs="${p.packages}" aria-pressed="${p === plan}">${plural(p.packages, 'package')} <b>${cost(p)}</b>${p === last ? '' : ` <small>+${eur(p.cost - last.cost)}</small>`}</button>`).join('')}` : '';
+    const near = list.filter(p => p === plan || p === last || p.cost <= Math.max(last.cost * 1.35, last.cost + 1.5)); // twice the price for one letter less is no choice
+    const fewer = near.length > 1 && !deal.done && !deal.busy ? `<span>Fewer packages?</span>${near.slice().reverse().map(p => `<button type="button" class="cm-bbp" data-packs="${p.packages}" aria-pressed="${p === plan}">${plural(p.packages, 'package')} <b>${cost(p)}</b>${p === last ? '' : ` <small>+${eur(p.cost - last.cost)}</small>`}</button>`).join('')}` : '';
     const else1 = !deal.done && !deal.busy ? others.filter(o => o.length).map(o => `<button type="button" class="cm-bbp cm-t${tone(o.to)}" data-sort="${o.to}">sent to ${esc(POST.COUNTRIES[o.to])} <b>${cost(o[o.length - 1])}</b></button>`).join('') : '';
     CM.put(el, `<div><p>Best buy for ${plural(n, 'card')} <strong>${cost(plan)}</strong> <span>with post to ${where}, from ${from}</span></p>${button}</div><div class="cm-bbs">${cards}</div>
-      ${deal.said ? `<p class="cm-bbx" role="alert">${esc(deal.said)}</p>` : ''}<div class="cm-bbf">${fewer}${else1}${deal.done || deal.busy || sure === null ? '' : sure ? '<span class="cm-bbk">No offer further down can beat this.</span>' : `<span>There could be something cheaper further down.</span> ${more ? deeper : ''}`}</div>`);
+      ${deal.said ? `<p class="cm-bbx" role="alert">${esc(deal.said)}</p>` : ''}<div class="cm-bbf">${fewer}${else1}${deal.done || deal.busy ? '' : digging ? deeper : sure === null ? '' : sure ? `<span class="cm-bbk">${more ? `${seen} looked at, no offer further down can beat this.` : `All ${seen} looked at.`}</span>` : `<span class="cm-bbn">${seen} looked at. ${more ? 'Something cheaper could still come.' : 'Cardmarket does not show more than these.'}</span>${more ? deeper : ''}`}</div>`);
+  }
+  /* "Keep looking": presses Cardmarket's own "Show more" button, one step after the other and calmly, until no further offer
+     can beat the best buy, the list ends, or Stop. */
+  async function deeper() {
+    if (digging) return;
+    const me = digging = { stop: false, note: '' }, until = async (f, ms) => { for (let t = 0; t < ms && !me.stop; t += 200) { if (f()) return true; await CMC.sleep(200); } return !!f(); };
+    panel();
+    for (let b; !me.stop && (b = moreButton());) {
+      const had = rows().length; b.click();
+      if (!await until(() => rows().length > had, 20000)) { if (!me.stop) me.note = 'Cardmarket sent no more offers. Try again in a minute.'; break; }
+      await until(() => deal && deal.count === rows().length && (deal.sure !== null || !moreButton()), 6000); // worked out with the new ones
+      if (deal && deal.sure) break;
+      await until(() => false, 1300 + Math.random() * 1200);
+    }
+    digging = null; if (deal && me.note) deal.said = me.note; panel();
   }
   /* Puts the gold offers in the Cardmarket cart: the amount box is set and the row's own cart button pressed, one after the
      other. The little number on the cart has to grow each time, otherwise it stops and says so. */
@@ -439,7 +456,8 @@ const OFFERS = (() => {
       else if (b.dataset.packs) { packs = +b.dataset.packs; thaw(); refresh(); }
       else if (b.dataset.row) { const r = document.getElementById(b.dataset.row); if (r) { r.scrollIntoView({ block: 'center', behavior: 'smooth' }); r.classList.add('cm-flash'); setTimeout(() => r.classList.remove('cm-flash'), 1300); } }
       else if (b.dataset.fill !== undefined) fill();
-      else if (b.dataset.deeper !== undefined) moreButton()?.click();
+      else if (b.dataset.deeper !== undefined) deeper();
+      else if (b.dataset.enough !== undefined) { if (digging) digging.stop = true; panel(); }
       else if (b.dataset.only) { only = only === +b.dataset.only ? 0 : +b.dataset.only; thaw(); refresh(); }
       else location.href = mine(location.href);
     });
