@@ -144,13 +144,16 @@ const optimizer = () => {
   async function engine(cards) {
     const ctx = await shipping(), store = mem.store, mark = new Set(S.tracked);
     // reserved offers are gone from Cardmarket's lists, so they come back from what was saved when they were added
-    const keep = new Map();
+    const keep = new Map(), taken = new Map();
+    // copies another deck's package took out of an offer after it was read are not there any more
+    for (const v of added.values()) { const x = !ours(v) && store.offers.get(v.id); if (x && v.at > Math.max(x.at || 0, x.counted || 0)) { const t = taken.get(v.id) || [0, 0]; taken.set(v.id, [t[0] + v.qty, Math.max(t[1], v.at)]); } }
+    for (const [id, [n, at]] of taken) { const x = store.offers.get(id); x.qty -= n; x.counted = at; if (x.qty < 1) store.offers.delete(id); }
     for (const v of added.values()) {
       const c = ours(v) && cards.find(x => pathOf(x) === pathOf(v) && accept(v.row, x));
       if (!c) continue;
       const n = held(v.id);
       keep.set(v.id, n);
-      store.offers.set(v.id, Object.assign({}, v.row, { id: v.id, key: c.key, qty: Math.max(n, v.row.qty || 0), at: Date.now() }));
+      store.offers.set(v.id, Object.assign({}, v.row, { id: v.id, key: c.key, qty: Math.max(n, (v.row.qty || 0) - (held(v.id, true) - n)), at: Date.now() }));
     }
     for (const x of store.offers.values()) if (mark.has(x.seller)) x.trackedOnly = true;
     const e = CMS.create({
@@ -675,13 +678,13 @@ const optimizer = () => {
     const { low } = payOf(), off = mem.busy ? 'disabled' : '', two = mem.ctx && mem.ctx.dest2, maybe = new Set(mem.busy ? [] : [...tried.values()].map(v => v.id));
     const WHY = { gone: 'sold', fewer: x => `only ${x.qty} left`, price: x => `now ${eur(x.price)}`, part: x => `only ${x.has} in cart`, unsure: 'in your cart?', failed: 'not added' };
     keyed(el, r.shipments.map(p => {
-      const [word, ink] = STAMPS[p.country] || [p.country.toUpperCase(), '#444'], done = inCart(p), t = p.tier, list = p.items[0].card.list, shop = CMC.shopUrl(p.seller, list, 1, CMC.HERE), marked = S.tracked.includes(p.seller), ls = linesOf(p), part2 = ls.filter(l => !todo(l)).length;
+      const [word, ink] = STAMPS[p.country] || [p.country.toUpperCase(), '#444'], done = inCart(p), t = p.tier, list = p.items[0].card.list, shop = CMC.shopUrl(p.seller, list, 1, CMC.HERE), marked = S.tracked.includes(p.seller), ls = linesOf(p), part2 = ls.filter(l => !todo(l)).length, least = ls.reduce((a, l) => (l.ref.min > a.min ? l.ref : a), { min: 0 });
       const tiles = p.items.flatMap(it => it.lines.map(l => {
         const l0 = low.get(it.card.key), base = l0 ? l0.cost / l0.q : l.price, up = dear(l.price, base), x = l.qty > held(l.ref.id) && (maybe.has(l.ref.id) ? { kind: 'unsure' } : mem.pack.get(l.ref.id)), why = x && WHY[x.kind], v = CAT.loaded && l.ref.pid && CAT.product(l.ref.pid), lab = v ? CAT.label(v) : null;
         return `<div class="o-item${x ? ' bad' : ''}" title="${esc([it.card.name, lab ? `${lab.kind} (${lab.set}${lab.v ? ` ${lab.v}` : ''})` : '', l.ref.cond, l.ref.lang, lab ? '' : l.ref.exp].filter(Boolean).join(', '))}${up ? `. The cheapest copies cost ${eur(base)}, but this one rides along in a package that is sent anyway.` : ''}"><span>${picture(it.card, l.ref.pid)}<b>${l.qty}×</b>${lab && !lab.plain ? `<i style="--v:${lab.colour}">${esc(lab.kind)}</i>` : ''}</span><strong class="${up ? 'up' : ''}">${eur(l.price)}</strong><div>${x ? `<em>${typeof why === 'function' ? why(x) : why}</em> ` : ''}${esc(plain(it.card))}</div></div>`;
       })).join('');
       return [p.seller, `<article class="o-pack${done ? ' in' : ''}${mem.adding === p.seller ? ' now' : ''}">
-        <div class="o-who"><h3><a href="${esc(shop)}" target="_blank" rel="noopener">${esc(p.seller)}</a></h3><p>${esc(p.country)}, ${esc(p.sales || '0')} sales${p.pro ? ', shop' : ''}</p>${two && destOf(p) && destOf(p) !== mem.ctx.dest ? `<span class="o-tag">send to ${esc(destOf(p))}</span> ` : ''}${p.trackedOnly ? `<span class="o-tag">${marked ? 'tracked only (your mark)' : 'ships tracked only'}</span>` : ''}</div>
+        <div class="o-who"><h3><a href="${esc(shop)}" target="_blank" rel="noopener">${esc(p.seller)}</a></h3><p>${esc(p.country)}, ${esc(p.sales || '0')} sales${p.pro ? ', shop' : ''}</p>${two && destOf(p) && destOf(p) !== mem.ctx.dest ? `<span class="o-tag">send to ${esc(destOf(p))}</span> ` : ''}${p.trackedOnly ? `<span class="o-tag">${marked ? 'tracked only (your mark)' : 'ships tracked only'}</span>` : ''}${least.min > p.value + 0.004 ? `<span class="o-tag" title="${esc(least.note)}">asks for ${eur(least.min)} at least</span>` : ''}</div>
         <div class="o-stamp" style="--c:${ink}" title="${t ? `${esc(t.name)}: ${eur(t.price)} for ${plural(p.count, 'card')}, ${t.tracked ? 'tracked' : 'not tracked'}. ${t.maxCards > p.count ? `${plural(t.maxCards - p.count, 'more card')} would fit at this price` : 'It is full: one more card costs more post'}` : 'No shipping method found'}"><span>${esc(word)}</span><b>${t ? num(t.price) : '-'}</b><em>${t && t.tracked ? 'tracked' : 'letter'}</em>${done ? MARK : ''}</div>
         <div class="o-items">${tiles}</div>
         <div class="o-foot"><p><b>${eur(p.value + (t ? t.price : 0))}</b>${num(p.value)} cards + ${t ? num(t.price) : '-'} post</p><div class="o-row">${done ? '<span class="o-in">in your cart</span>' : `${part2 ? `<span class="o-in">${part2} of ${ls.length} in your cart</span>` : ''}${canAdd(p) ? `<button type="button" class="o-btn small" data-act="addone" data-seller="${esc(p.seller)}" ${off}><b>${mem.adding === p.seller ? 'Adding…' : part2 ? 'Add the rest' : 'Add to cart'}</b></button>` : ''}`}

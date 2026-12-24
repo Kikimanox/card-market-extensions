@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.3.0
+- **What sellers write counts.** "Playsets only" means four at once: the best buy, the optimizer and the seller view only take
+  fours from them, and the gold box says so when you would get more than you want. Reserved offers are never chosen. A
+  minimum order is pointed out.
+- **A cheaper letter.** A seller's page says when fewer cards would travel for much less, and picks the best bargains that
+  fit into that letter.
+- Fixed: copies that one deck had put in the cart were still counted as available when the optimizer looked for the next one.
+- The total on a seller's profile page waits for the post prices instead of jumping.
+
 ## 4.2.0
 - **Find the cheapest**: one click in the gold box looks on all of Cardmarket, not only at the offers on the page. It asks the
   countries that could still beat the best buy, usually one or two more pages, and says when nothing can beat it any more.

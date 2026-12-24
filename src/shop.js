@@ -66,16 +66,33 @@ const SHOP = (() => {
     for (const l of st.lists) l.items.forEach((w, i) => {
       const hits = st.hits.filter(h => h.for.some(f => f[0] === l.id && f[1] === i)).sort((a, b) => a.price - b.price); if (!hits.length) return;
       const c = Math.min(w.n, has.get(w.code) || 0); if (c) has.set(w.code, has.get(w.code) - c); got.set(`${l.id}|${i}`, c);
-      let n = w.n - c; for (const h of hits) { const k = Math.min(n, left.get(h.id)); if (k > 0) { take.set(h.id, (take.get(h.id) || 0) + k); left.set(h.id, left.get(h.id) - k); n -= k; } }
+      let n = w.n - c; for (const h of hits) { const lot = h.lot || 1, k = Math.floor(Math.min(n, left.get(h.id)) / lot) * lot; if (k > 0) { take.set(h.id, (take.get(h.id) || 0) + k); left.set(h.id, left.get(h.id) - k); n -= k; } }
     });
-    const auto = h => (choose === 'none' || (choose === 'fair' && !fair(h)) ? 0 : take.get(h.id) || 0);
+    const small = choose === 'letter' && fit ? bargains(take, fit) : null, auto = h => (small ? small.get(h.id) || 0 : choose === 'none' || (choose === 'fair' && !fair(h)) ? 0 : take.get(h.id) || 0);
     return { got, take, n: h => (amounts.has(h.id) ? Math.min(amounts.get(h.id), h.qty) : auto(h)) };
   }
   const usual = h => { const p = CAT.loaded && CAT.product(h.pid); return p ? CAT.price(p) : 0; }, fair = h => !usual(h) || h.price <= usual(h) * 1.1 + 0.05;
-  let tiers = new Map(); // country the post goes to -> its steps from here
+  let tiers = null; // country the post goes to -> its steps from here; null = not known yet
+  const mine = () => { const l = st.cart.filter(r => r.seller === seller); return [sum(l, r => r.n), sum(l, r => r.n * (r.price || 0))]; }; // copies and worth of what is in the cart from here
+  /* Up to 4 cards travel from Germany for 1,55 €, the fifth makes it 7,99 €. When a cheaper letter saves at least 1 €, it is
+     offered: with the best bargains that fit into it. */
+  let fit = null;
+  function cheaper(B) {
+    const t = tiers && [...tiers.values()][0]; if (!t || !B.n) return null;
+    const list = tracked ? t.tracked : t.all, [n0, v0] = mine(), now = CMO.shipFor(list, n0 + B.n, v0 + B.v);
+    return now ? list.filter(x => x.price < now.price - 1 && x.maxCards > n0 && x.maxValue > v0).sort((a, b) => b.price - a.price || b.maxCards - a.maxCards)[0] || null : null;
+  }
+  function bargains(take, m) {
+    let [n, v] = mine(); const out = new Map(), gain = h => (usual(h) ? usual(h) - h.price : 0);
+    for (const h of st.hits.filter(h => take.get(h.id)).sort((a, b) => gain(b) - gain(a) || b.price - a.price)) {
+      const lot = h.lot || 1; let k = 0; while (k + lot <= take.get(h.id) && n + lot <= m.maxCards && v + lot * h.price <= m.maxValue + 1e-9) { k += lot; n += lot; v += lot * h.price; }
+      if (k) out.set(h.id, k);
+    }
+    return out;
+  }
   function bill(A) { // cards, and the post they add to what is already in the cart from this seller
-    const l = st.hits.map(h => [h, A.n(h)]).filter(x => x[1]), n = sum(l, x => x[1]), v = sum(l, x => x[1] * x[0].price), mine = st.cart.filter(r => r.seller === seller), n0 = sum(mine, r => r.n), v0 = sum(mine, r => r.n * (r.price || 0));
-    const post = [...tiers].map(([to, t]) => { const list = tracked ? t.tracked : t.all, a = CMO.shipFor(list, n0 + n, v0 + v), b = n0 ? CMO.shipFor(list, n0, v0) : null; return a && n ? [to, a.price - (b ? b.price : 0), CMO.shipFor(list, n0 + n + 1, v0 + v), a] : null; }).filter(Boolean);
+    const l = st.hits.map(h => [h, A.n(h)]).filter(x => x[1]), n = sum(l, x => x[1]), v = sum(l, x => x[1] * x[0].price), [n0, v0] = mine();
+    const post = [...(tiers || [])].map(([to, t]) => { const list = tracked ? t.tracked : t.all, a = CMO.shipFor(list, n0 + n, v0 + v), b = n0 ? CMO.shipFor(list, n0, v0) : null; return a && n ? [to, a.price - (b ? b.price : 0), CMO.shipFor(list, n0 + n + 1, v0 + v), a] : null; }).filter(Boolean);
     return { n, v, post, n0 };
   }
 
@@ -104,13 +121,13 @@ const SHOP = (() => {
   function row(h, A) {
     const p = CAT.loaded && CAT.product(h.pid), l = p && CAT.label(p), often = usual(h), n = A.n(h), m = marks.get(h.id), name = h.name.replace(CAT.CODE, '').replace(/\s*\(V\.\d+\)\s*$/, '').trim(), lang = CMC.LANGS[h.lang];
     const lists = h.for.map(([id, i]) => { const x = st.lists.find(y => y.id === id), w = x && x.items[i], c = A.got.get(`${id}|${i}`) || 0; return x ? `<span class="cm-shfor" title="${esc(w ? `${x.name}: ${plural(w.n, 'copy', 'copies')}${c ? `, ${c} already in your cart` : ''}` : x.name)}">${w ? `<b>${w.n - c}</b> for ` : ''}${esc(x.name)}${c ? ` <i>${c >= w.n ? 'all' : c} in your cart</i>` : ''}</span>` : ''; }).join('');
-    const max = Math.min(h.qty, 24), said = m ? `<em class="${m.kind === 'added' ? 'ok' : 'bad'}">${esc((SAID[m.kind] || SAID.failed)(m))}</em>` : h.mine ? '<em class="ok">in your cart</em>' : '';
+    const lot = h.lot || 1, max = Math.floor(Math.min(h.qty, 24) / lot) * lot, tell = h.lot > 1 || h.min ? `<small class="cm-shsays">${esc(h.note)}</small>` : '', said = m ? `<em class="${m.kind === 'added' ? 'ok' : 'bad'}">${esc((SAID[m.kind] || SAID.failed)(m))}</em>` : h.mine ? '<em class="ok">in your cart</em>' : '';
     return `<article class="cm-shrow ${n ? '' : 'none'}" style="--cm-v:${l ? l.colour : 'var(--cm-line)'}"><a href="${esc(p ? CAT.link(p) : `${CM.site()}/${h.path}`)}" ${p ? `data-peek="${p.id}"` : ''} class="cm-shpic">${p ? `<img class="cm-pic" src="${CAT.picture(p)}" alt="" loading="lazy">` : ''}</a>
-      <div class="cm-shname"><b>${esc(name)}</b><small>${esc(h.code || '')}${l ? ` <span>${esc(l.kind)}${l.v ? ` ${l.v}` : ''}</span>` : ''}</small></div>
+      <div class="cm-shname"><b>${esc(name)}</b><small>${esc(h.code || '')}${l ? ` <span>${esc(l.kind)}${l.v ? ` ${l.v}` : ''}</span>` : ''}</small>${tell}</div>
       <div class="cm-shkind"><span class="article-condition condition-${esc(h.cond.toLowerCase())}"><span class="badge">${esc(h.cond)}</span></span>${lang ? CM.flag(lang) : ''}</div>
       <div class="cm-shlist">${lists}</div>
       <div class="cm-shprice"><b>${eur(h.price)}</b>${often ? `<small class="${h.price <= often * 0.9 ? 'low' : !fair(h) ? 'high' : ''}">usually ${eur(often)}</small>` : ''}</div>
-      <div class="cm-shn">${h.qty ? `<select data-n="${h.id}" aria-label="Copies of ${esc(name)}" ${work ? 'disabled' : ''}>${Array.from({ length: max + 1 }, (_, i) => `<option value="${i}" ${i === Math.min(n, max) ? 'selected' : ''}>${i}</option>`).join('')}</select><small>of ${h.qty}</small>` : ''}${said}</div>
+      <div class="cm-shn">${h.qty ? `<select data-n="${h.id}" aria-label="Copies of ${esc(name)}" ${work ? 'disabled' : ''}>${Array.from({ length: max / lot + 1 }, (_, i) => i * lot).map(i => `<option value="${i}" ${i === Math.min(n, max) ? 'selected' : ''}>${i}</option>`).join('')}</select><small>of ${h.qty}</small>` : ''}${said}</div>
       <div class="cm-shsum">${n ? eur(n * h.price) : ''}</div></article>`;
   }
   const url = () => `${CM.site()}/Wants`;
@@ -126,14 +143,15 @@ const SHOP = (() => {
       : !st || (!cards && !st.done) ? `<h2>What does ${esc(seller)} have for you?</h2><p>${busy ? 'Nothing found yet.' : 'Stopped before anything was found.'}</p>`
         : `<h2>${esc(seller)} has ${cards ? `${plural(cards, 'card')} you want` : 'nothing from your want lists right now'}</h2><p>${plural(st.done ? st.lists.length : st.through, 'list')} ${st.done ? `checked ${ago(st.at)}` : `of ${st.lists.length} checked${busy ? ' so far' : ''}`}.${B.n ? ` ${plural(B.n, 'copy', 'copies')} chosen.` : ''}${cards && !B.n && [...A.got.values()].some(Boolean) ? ' Everything you need from here is in your cart.' : ''}</p>`;
     const post = B ? B.post.map(([to, p, next, m]) => `<small>${B.n0 && p < 0.005 ? 'no extra post' : `${B.n0 ? 'adds' : '+'} ${eur(p)} post`} to ${esc(POST.COUNTRIES[to])}${m.maxCards < 400 ? `, same letter up to ${plural(m.maxCards, 'card')}` : ''}</small>`).join('') : '';
+    const less = B && !amounts.size && choose !== 'none' ? cheaper(B) : null, late = B && B.n && !tiers && from ? '<small>post is loading…</small>' : ''; if (less && choose !== 'letter') fit = less;
     const inCart = marks.size && [...marks.values()].some(m => m.kind === 'added' || m.kind === 'part');
-    put(top, `<div>${head}</div><div class="cm-row">${B && B.n ? `<p class="cm-shsum1"><strong>${eur(B.v + (B.post[0] ? B.post[0][1] : 0))}</strong>${post}</p>` : ''}
+    put(top, `<div>${head}</div><div class="cm-row">${B && B.n ? `<p class="cm-shsum1"><strong>${eur(B.v + (B.post[0] ? B.post[0][1] : 0))}</strong>${post || late}${less ? `<small class="cm-shless">up to ${plural(less.maxCards, 'card')} only ${eur(less.price)}</small>` : ''}</p>` : ''}
       ${busy ? '<button type="button" class="cm-btn" data-sh="stop"><b>Stop</b><small>keeps what is found</small></button>' : work ? '' : `${B && B.n ? `<button type="button" class="cm-btn cream" data-sh="fill"><b>Put ${B.n === 1 ? 'it' : `these ${B.n}`} in my cart</b><small>does not pay</small></button>` : inCart ? `<a class="cm-btn cream" href="${CM.site()}/ShoppingCart"><b>Open my cart</b></a>` : ''}${go}`}</div>`);
     const help = { check: 'Open the check', login: 'Open Cardmarket to log in' }[code];
     put(msg, `${work ? `<div class="cm-work" role="status"><b>${esc(work.text)}</b><div class="cm-prog"><i style="width:${Math.round(100 * Math.max(0.05, (work.i - 0.4) / Math.max(1, work.n)))}%"></i></div></div>` : ''}${error ? `<div class="cm-msg bad" role="alert">${esc(error)}${help ? ` <a href="${url()}" target="_blank" rel="noopener">${help}</a>` : ''}</div>` : ''}`);
     const per = st ? st.lists.map(l => [l, st.hits.filter(h => h.for.some(f => f[0] === l.id)).length]).filter(x => x[1]) : []; if (only && !per.some(x => x[0].id === only)) only = '';
     const sums = st ? [sum([...A.take.values()], x => x), sum(st.hits.filter(fair), h => A.take.get(h.id) || 0)] : [0, 0];
-    put(pick, (per.length > 1 ? `<button type="button" data-only="" aria-pressed="${!only}">All ${cards}</button>${per.map(([l, k]) => `<button type="button" data-only="${l.id}" aria-pressed="${only === l.id}">${esc(l.name)} <b>${k}</b></button>`).join('')}` : '') + (st && st.hits.length > 1 && sums[0] ? `<span class="cm-shch" role="group" aria-label="Choose">Choose ${[['all', `all ${sums[0]}`, 'As many copies as are missing on your lists'], ['fair', `fair prices ${sums[1]}`, 'Only what costs about the usual price or less'], ['none', 'none', 'Start from nothing']].map(([k, name, tip]) => `<button type="button" data-choose="${k}" title="${tip}" aria-pressed="${choose === k && !amounts.size}">${name}</button>`).join('')}</span>` : ''));
+    put(pick, (per.length > 1 ? `<button type="button" data-only="" aria-pressed="${!only}">All ${cards}</button>${per.map(([l, k]) => `<button type="button" data-only="${l.id}" aria-pressed="${only === l.id}">${esc(l.name)} <b>${k}</b></button>`).join('')}` : '') + (st && st.hits.length > 1 && sums[0] ? `<span class="cm-shch" role="group" aria-label="Choose">Choose ${[['all', `all ${sums[0]}`, 'As many copies as are missing on your lists'], ['fair', `fair prices ${sums[1]}`, 'Only what costs about the usual price or less'], ...(less || choose === 'letter' ? [['letter', `cheap letter ${choose === 'letter' ? B.n : sum([...bargains(A.take, less).values()], x => x)}`, `The best bargains that travel for ${eur((choose === 'letter' ? fit : less).price)}`]] : []), ['none', 'none', 'Start from nothing']].map(([k, name, tip]) => `<button type="button" data-choose="${k}" title="${tip}" aria-pressed="${choose === k && !amounts.size}">${name}</button>`).join('')}</span>` : ''));
     keyed(list, st ? st.hits.filter(h => !only || h.for.some(f => f[0] === only)).sort((a, b) => !A.n(a) - !A.n(b) || b.price - a.price || (a.name < b.name ? -1 : 1)).map(h => [h.id, row(h, A)]) : []);
     put(foot, `<button type="button" class="cm-switch" role="switch" aria-checked="${S.shopAuto}" data-sh="auto" title="Opens a page per want list on every seller you look at"><i></i><span>Check every seller by itself</span></button>${tiles.length > 1 ? `<details class="cm-drop"><summary>${S.shopSkip.some(id => tiles.some(l => l.id === id)) ? `${n} of ${tiles.filter(l => l.wants).length} lists` : 'All lists'}</summary><div>${tiles.filter(l => l.wants).map(l => `<label><input type="checkbox" data-skip="${l.id}" ${S.shopSkip.includes(l.id) ? '' : 'checked'}>${esc(l.name)}</label>`).join('')}</div></details>` : ''}`);
   }

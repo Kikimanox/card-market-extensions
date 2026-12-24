@@ -28,11 +28,14 @@ link above again, or use *Check for userscript updates* in Tampermonkey's menu.
 - **Find the cheapest.** Cardmarket shows 50 offers at a time and 300 at most, sorted by card price, so a card with cheaper
   post can hide far down. One click asks the countries that could still beat the best buy, usually one or two more pages,
   until nothing can beat it any more. It can do that by itself on every card. "+50 offers" and "Load all" are there too.
+- **What sellers write is read.** "Playsets only" means four at once, reserved offers are never chosen, and a minimum order
+  is pointed out before you buy.
 
 ### On a seller's page
 - **What does this seller have for you?** One button checks all your want lists at once and shows every card you want, with
   its version, the price next to the usual price, how many you still need for which list, and the total with post. Change the
-  amounts if you like and put them in your cart. Cardmarket's own filter takes one list at a time.
+  amounts if you like and put them in your cart. When fewer cards would travel for much less, it says so and picks the best
+  bargains for that letter. Cardmarket's own filter takes one list at a time.
 
 ### Everywhere
 - **Card languages on and off.** What is off is hidden in every list, never bought, and warned about in the cart. The switch

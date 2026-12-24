@@ -36,7 +36,7 @@ const OFFERS = (() => {
     const loc = tips.find(t => t.length < 60 && country.has(t.slice(t.lastIndexOf(':') + 1).trim())); // "Item location: Spain"
     const est = tips.find(t => /\(.*:\s*(\d+|-)/.test(t) && lastCountry(t)); // "(Avg. delivery time from Spain to Germany : 8 days)"
     const vat = $('.vatWarning', row);
-    return {
+    return Object.assign(CMO.noteOf(CMC.noteText(row)), {
       seller: ($('a[href*="/Users/"]', row) || { textContent: '' }).textContent.trim(), from: loc ? country.get(loc.slice(loc.lastIndexOf(':') + 1).trim()) : 0, to: est ? lastCountry(est) : 0, lang: langOf(row), product: productOf(row),
       sales: parseInt((($('.sell-count', row) ? tip($('.sell-count', row)) || $('.sell-count', row).textContent : '').match(/\d[\d.,]*/) || [])[0]?.replace(/[.,]/g, ''), 10), cond: ['MT', 'NM', 'EX', 'GD', 'LP', 'PL', 'PO'].indexOf(($('.article-condition .badge', row) || $('.article-condition', row) || row).textContent.trim()) + 1,
       price: $$('.price-container .color-primary, .mobile-offer-container .color-primary', row).map(e => money(e.textContent)).find(isFinite), qty: parseInt(($('.item-count', row) || {}).textContent, 10) || 1,
@@ -45,7 +45,7 @@ const OFFERS = (() => {
       trackedOnly: tips.some(t => /Untracked shipping is not eligible|nur Versand mit Sendungsverfolgung|envoi suivi est obligatoire/i.test(t)),
       customs: tips.some(t => /customs territory|Zollgebiet|territoire douanier|territorio aduanero|territorio doganale/i.test(t)),
       noPost: tips.some(t => /cannot buy|does not ship to your country|nicht kaufen|liefert nicht/i.test(t)),
-    };
+    });
   }
 
   const WORST = ['', 'Mint', 'Near Mint', 'Excellent', 'Good', 'Light Played', 'Played', 'Poor'];
@@ -81,7 +81,7 @@ const OFFERS = (() => {
     if (r.to && r.to !== home) { home = r.to; CM.save('cm:home', home); }
     mark(row, r);
     if (!S.ship || KIND === 'shop' || !r.from || !isFinite(r.price) || showsPost(row)) { $$('.cm-post', row).forEach(b => b.remove()); return; }
-    const want = +row.dataset.cmAmount || gold.get(row) || S.cards, n = Math.min(want, r.qty), value = r.price * n, many = dests().length > 1;
+    const want = +row.dataset.cmAmount || gold.get(row) || S.cards, n = sold(r, want), value = r.price * n, many = dests().length > 1;
     r.per = {}; // cost of one card with its share of the post, per country
     const lines = await Promise.all(dests().map(async to => {
       const c = POST.COUNTRIES[to], name = POST.SHORT[to];
@@ -90,9 +90,9 @@ const OFFERS = (() => {
       if (!m) { r.per[to] = Infinity; return [to, name, '-', `Cardmarket lists no ${r.trackedOnly ? 'tracked ' : ''}post from ${POST.COUNTRIES[r.from]} to ${c} for ${eur(value)}.`, 'no']; }
       const step = POST.steps(r.trackedOnly ? t.tracked : t.all, value).find(x => x[0] >= n), cap = step ? step[0] : m.maxCards, next = CMO.shipFor(r.trackedOnly ? t.tracked : t.all, cap + 1, value);
       const total = value * (1 + r.vat) + m.price, no = r.noPost && to === home, maybe = r.noPost && to !== home;
-      r.per[to] = no ? Infinity : total / n;
+      r.per[to] = no || r.no ? Infinity : total / Math.min(n, want);
       const why = r.trackedOnly ? ' (this seller only ships with tracking)' : m.tracked && value > 25 ? ' (over 25 € only tracked post is allowed)' : '', vat = r.vat ? ` + ${eur(value * r.vat)} VAT` : '';
-      return [to, name, num(m.price), no ? `This seller does not ship to ${c}.` : `Post to ${c} for ${plural(n, 'card')}: ${m.name}, ${m.tracked ? 'tracked' : 'not tracked'}${why}. Together ${eur(total)} (${eur(value)}${vat} + ${eur(m.price)})${n > 1 ? `, ${eur(total / n)} per card` : ''}.${n < want ? ` This seller has only ${n}.` : ''}`
+      return [to, name, num(m.price), no ? `This seller does not ship to ${c}.` : `Post to ${c} for ${plural(n, 'card')}: ${m.name}, ${m.tracked ? 'tracked' : 'not tracked'}${why}. Together ${eur(total)} (${eur(value)}${vat} + ${eur(m.price)})${n > 1 ? `, ${eur(total / n)} per card` : ''}.${r.no ? ' But the seller says it is not for sale.' : `${r.lot > 1 ? ` This seller only sells ${r.lot} at once.` : ''}${n < want ? ` This seller has only ${n}.` : ''}`}`
         + (next && !no ? ` ${cap === n ? `This letter is full: with ${plural(cap + 1, 'card')} the post is ${eur(next.price)}.` : POST.explain(t, r.trackedOnly)}` : '')
         + (maybe ? ` Not sure yet: Cardmarket only checks your own country (${POST.COUNTRIES[home]}). It may need your ${c} address as the main one.` : '') + (r.customs && !r.vat ? ' From outside the EU: import VAT and a handling fee can come on top.' : ''), no ? 'no' : maybe ? 'maybe' : '', no || cap > 99 ? 0 : cap, cap === n];
     }));
@@ -104,11 +104,15 @@ const OFFERS = (() => {
     const count = $('.col-offer .item-count', row); if (count) count.title = n < want ? `Only ${n}, you want ${want}` : '';
   }
 
+  // how many copies one has to take to get `want` of them: some only sell four at once
+  const sold = (r, want) => { const k = r.lot > 1 && r.qty >= r.lot ? r.lot : 1; return Math.min(Math.ceil(want / k) * k, Math.floor(r.qty / k) * k); };
+
   /* ---------- versions ---------- */
   function mark(row, r) {
+    row.classList.toggle('cm-says', r.lot > 1 || r.no || r.min > 0); // what the seller wrote matters: see cm.css
     const away = r.noPost && dests().every(d => d === home);
     r.why = away && S.noPost === 'hide' ? 'post' : S.minSales && r.sales < S.minSales ? 'sales' : S.minCond < 7 && r.cond > S.minCond ? 'cond' : ''; // hidden by the special settings
-    row.classList.toggle('cm-nopost', away && S.noPost === 'dim'); row.classList.toggle('cm-gone', !!r.why || (only && r.product !== only));
+    row.classList.toggle('cm-nopost', r.no || (away && S.noPost === 'dim')); row.classList.toggle('cm-gone', !!r.why || (only && r.product !== only));
     const p = KIND !== 'product' && S.versions && CAT.loaded && CAT.product(r.product), at = $('.product-attributes', row);
     let el = $('.cm-ver', row);
     if (!p || !at) { if (el) el.remove(); row.style.removeProperty('--cm-v'); row.classList.remove('cm-has'); return; }
@@ -191,9 +195,9 @@ const OFFERS = (() => {
     const by = new Map();
     for (const r of rows()) {
       const x = info.get(r), left = x.qty - (inCart.get(r.id) || 0);
-      if (!x.from || !isFinite(x.price) || !visible(r) || r.classList.contains('cm-gone') || x.noPost || (x.customs && !x.vat) || left < 1) continue;
+      if (!x.from || !isFinite(x.price) || !visible(r) || r.classList.contains('cm-gone') || x.noPost || x.no || (x.customs && !x.vat) || left < 1) continue;
       const k = `${x.seller}|${x.from}`; if (!by.has(k)) by.set(k, { name: x.seller, from: x.from, offers: [] });
-      const s = by.get(k); s.tracked = s.tracked || x.trackedOnly; s.offers.push({ id: r.id, price: x.price, qty: left, vat: x.vat });
+      const s = by.get(k); s.tracked = s.tracked || x.trackedOnly; s.offers.push({ id: r.id, price: x.price, qty: left, vat: x.vat, lot: x.lot });
     }
     await Promise.all([...by.values()].map(async s => { try { const t = await POST.tiers(s.from, to); s.tiers = s.tracked ? t.tracked : t.all; } catch (e) { /* no post known, no offer */ } }));
     const list = [...by.values()].filter(s => s.tiers && s.tiers.length), out = BEST.plans(list, S.cards);
@@ -316,15 +320,17 @@ const OFFERS = (() => {
     if (!el) { el = document.createElement('section'); el.id = 'cm-best'; el.setAttribute('aria-label', 'Best buy'); at.after(el); }
     const { to, list, others, plan, n } = deal, where = esc(POST.COUNTRIES[to]), said = deal.said ? `<p class="cm-bbx" role="alert">${esc(deal.said)}</p>` : '';
     if (!plan) { CM.put(el, `<div><p><b>${deal.state === 'all' ? `Only ${plural(list.copies, 'copy', 'copies')} on sale that can go to ${where}` : `These offers have only ${plural(list.copies, 'copy', 'copies')} for ${where}`}, you want ${n}.</b></p><div class="cm-bba">${verdict(deal)}</div></div>${said}`); return; }
-    const from = plural(plan.packages, 'seller'), cost = p => eur(p.cost), last = list[list.length - 1];
+    const from = plural(plan.packages, 'seller'), cost = p => eur(p.cost), last = list[list.length - 1], got = CM.sum(plan.parts, p => CM.sum([...p.take.values()])), row = id => info.get(document.getElementById(id)) || {};
+    // what sellers wrote and one should know before buying
+    const says = plan.parts.map(p => { const l = [...p.take.keys()].map(row), four = l.find(x => x.lot > 1), least = Math.max(0, ...l.map(x => x.min || 0)), extra = CM.sum([...p.take.values()]) - p.n; return extra > 0 && four ? `${p.seller.name} only sells ${four.lot} at once, so you get ${extra} more than you want. It is still the cheapest way.` : least > p.cards + 0.004 ? `${p.seller.name} asks for an order of at least ${eur(least)}: "${l.find(x => x.min === least).note}"` : ''; }).filter(Boolean);
     const cards = plan.parts.flatMap(p => [...p.take].map(([id, k], i) => { const x = info.get(document.getElementById(id)) || {}; return `<button type="button" data-row="${esc(id)}" title="${esc(`${k} × ${eur(x.price)}${i ? '' : ` + ${eur(p.post)} post (${p.method.name})`}. Click to see the offer.`)}"><b>${k} ×</b> ${esc(p.seller.name)}${x.cond > 2 ? ` <em>${WORST[x.cond]}</em>` : ''} ${i ? '' : `<i>${eur(p.cost)}</i>`}</button>`; })).join('');
-    const button = deal.done ? `<a class="cm-bbgo" href="${CM.site()}/ShoppingCart"><b>Open my cart</b><small>${plural(n, 'card')} from ${from} added</small></a>` : deal.busy ? `<p class="cm-bbgo wait" role="status"><b>${esc(deal.busy)}</b><small>Please wait a moment</small></p>` : `<button type="button" class="cm-bbgo" data-fill><b>Put ${n === 1 ? 'it' : `these ${n}`} in my cart</b><small>from ${from}. Does not pay.</small></button>`;
+    const button = deal.done ? `<a class="cm-bbgo" href="${CM.site()}/ShoppingCart"><b>Open my cart</b><small>${plural(got, 'card')} from ${from} added</small></a>` : deal.busy ? `<p class="cm-bbgo wait" role="status"><b>${esc(deal.busy)}</b><small>Please wait a moment</small></p>` : `<button type="button" class="cm-bbgo" data-fill><b>Put ${got === 1 ? 'it' : `these ${got}`} in my cart</b><small>from ${from}. Does not pay.</small></button>`;
     const near = list.filter(p => p === plan || p === last || p.cost <= Math.max(last.cost * 1.35, last.cost + 1.5)); // twice the price for one letter less is no choice
     const fewer = near.length > 1 && !deal.done && !deal.busy ? `<span>Fewer packages?</span>${near.slice().reverse().map(p => `<button type="button" class="cm-bbp" data-packs="${p.packages}" aria-pressed="${p === plan}">${plural(p.packages, 'package')} <b>${cost(p)}</b>${p === last ? '' : ` <small>+${eur(p.cost - last.cost)}</small>`}</button>`).join('')}` : '';
     const else1 = !deal.done && !deal.busy ? others.filter(o => o.length).map(o => `<button type="button" class="cm-bbp cm-t${tone(o.to)}" data-sort="${o.to}">sent to ${esc(POST.COUNTRIES[o.to])} <b>${cost(o[o.length - 1])}</b></button>`).join('') : '';
     const self = deal.done || deal.busy ? '' : `<button type="button" class="cm-switch" role="switch" aria-checked="${S.auto}" data-auto title="Searches every card page you open right away. Costs 1 or 2 more Cardmarket pages per card, sometimes up to 5."><i></i><span>Find it by itself on every card</span></button>`;
     CM.put(el, `<div><p>Best buy for ${plural(n, 'card')} <strong>${cost(plan)}</strong> <span>with post to ${where}, from ${from}</span></p><div class="cm-bba">${verdict(deal)}${button}</div></div><div class="cm-bbs">${cards}${self}</div>
-      ${said}<div class="cm-bbf">${fewer}${else1}</div>`);
+      ${says.map(t => `<p class="cm-bbl">${esc(t)}</p>`).join('')}${said}<div class="cm-bbf">${fewer}${else1}</div>`);
   }
   /* Puts the gold offers in the Cardmarket cart: the amount box is set and the row's own cart button pressed, one after the
      other. The little number on the cart has to grow each time, otherwise it stops and says so. */
@@ -547,7 +553,7 @@ const OFFERS = (() => {
     document.addEventListener('keydown', e => { if (e.key === 'Escape') $$('.cm-drop[open]').forEach(d => { d.open = false; }); });
   }
   // the cart button should take as many cards as the bar says
-  function amount(r) { const s = $('select[name^="amount["]', r), n = gold.get(r) || Math.min(S.cards, info.get(r)?.qty || 1); if (s && !r.dataset.cmAmount && +s.value !== n && [...s.options].some(o => +o.value === n)) { s._byUs = true; s.value = String(n); s.dispatchEvent(new Event('change', { bubbles: true })); s._byUs = false; } }
+  function amount(r) { const s = $('select[name^="amount["]', r), n = gold.get(r) || (info.has(r) ? sold(info.get(r), S.cards) : 1); if (s && !r.dataset.cmAmount && +s.value !== n && [...s.options].some(o => +o.value === n)) { s._byUs = true; s.value = String(n); s.dispatchEvent(new Event('change', { bubbles: true })); s._byUs = false; } }
   const amounts = () => rows().forEach(amount);
   CM.on(['auto'], () => { panel(); byItself(); });
   CM.on(['ship', 'best', 'cards', 'dests', 'sort', 'versions', 'strip', 'near', 'noPost', 'minSales', 'minCond', 'asiaSets'], ch => { if (ch.includes('cards') || ch.includes('dests')) packs = 0; thaw(); if (ch.includes('cards')) amounts(); refresh(); });

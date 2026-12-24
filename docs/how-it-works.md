@@ -51,11 +51,20 @@ average. The order of the list is off by a cent now and then, so the largest sli
 The rows that come in are the ones of Cardmarket's page, prepared by Cardmarket's own functions like after "Show more
 results", so their cart buttons work like all others.
 
+## What sellers write (`noteOf` in `core.js`)
+Next to an offer sellers can write what they like, and most of it is advertising. Three things change what one can buy, and
+are recognised in several languages: "Playsets only" (four at once), "reserved" (not for sale), and a minimum order. The
+phrases are tested in `test/test_best.js`. An offer that is only sold in fours counts as fours: for one card that can still
+be the cheapest way, with three copies too many, and then the gold box says so. The optimizer never takes more than a deck
+needs, so there a four has to fit.
+
 ## What a seller has for you (`shop.js`)
 Cardmarket can filter a shop by one want list. That is asked for every list, one page each, and the answers are put together:
 every offer once, with the lists that want it. How many copies are missing comes from the lists themselves, which are read
 once and again when their numbers have changed. Copies that lie in the cart already are taken off. For every want the
-cheapest fitting offers are chosen first. The results of a shop are kept for half an hour.
+cheapest fitting offers are chosen first. The results of a shop are kept for half an hour. From many countries the fifth card
+makes the letter much dearer; when a smaller letter saves at least 1 €, the copies with the biggest advantage over the usual
+price that fit into it are offered as a choice.
 
 ## The optimizer (`search.js`, `core.js`)
 A deck of 14 different cards has thousands of offers. Reading them all takes hundreds of pages, and nearly all of it is of

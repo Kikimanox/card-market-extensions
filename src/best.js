@@ -2,9 +2,10 @@
    for every seller the price of 1, 2... n copies (cheapest copies first, plus the letter that fits), then the best
    combination of sellers. Pure logic, no page (test/test_best.js checks it against trying everything). */
 const BEST = (() => {
-  // what 1..n copies from one seller cost. s: { offers: [{ id, price, qty, vat }], tiers }
+  // what 1..n copies from one seller cost. s: { offers: [{ id, price, qty, vat, lot }], tiers }; lot: only so many at once
   function ladder(s, n) {
     const list = s.offers.filter(o => o.qty > 0).sort((a, b) => a.price * (1 + (a.vat || 0)) - b.price * (1 + (b.vat || 0))), out = [null], take = new Map();
+    if (list.some(o => o.lot > 1)) return lots(s, list, n);
     let i = 0, left = list.length ? list[0].qty : 0, value = 0, vat = 0;
     for (let k = 1; k <= n; k++) {
       while (i < list.length && left < 1) { i++; left = i < list.length ? list[i].qty : 0; }
@@ -14,6 +15,20 @@ const BEST = (() => {
       out.push(m ? { n: k, cards: value + vat, post: m.price, cost: value + vat + m.price, method: m, take: new Map(take) } : null);
     }
     return out;
+  }
+  /* The same when some of it is only sold in lots ("Playsets only"): every number of lots, the rest one by one. A lot may
+     bring more copies than wanted, that can still be the cheapest way. take holds what is really bought. */
+  function lots(s, list, n) {
+    const packs = list.filter(o => o.lot > 1), ones = list.filter(o => !(o.lot > 1)), out = Array(n + 1).fill(null);
+    const go = (i, got, value, vat, take) => {
+      if (i < packs.length) { const o = packs[i]; for (let k = 0; k * o.lot <= o.qty && (!k || (k - 1) * o.lot < n); k++) go(i + 1, got + k * o.lot, value + k * o.lot * o.price, vat + k * o.lot * o.price * (o.vat || 0), k ? [...take, [o.id, k * o.lot]] : take); return; }
+      const t = new Map(take); let j = 0, left = ones.length ? ones[0].qty : 0, at = 0, c = got, v = value, w = vat;
+      for (let k = 1; k <= n; k++) {
+        while (c < k) { while (at < ones.length && left < 1) { at++; left = at < ones.length ? ones[at].qty : 0; } if (at >= ones.length) return; const o = ones[at]; left--; j++; c++; v += o.price; w += o.price * (o.vat || 0); t.set(o.id, (t.get(o.id) || 0) + 1); }
+        const m = CMO.shipFor(s.tiers, c, v); if (m && (!out[k] || v + w + m.price < out[k].cost - 1e-9)) out[k] = { n: k, cards: v + w, post: m.price, cost: v + w + m.price, method: m, take: new Map(t) };
+      }
+    };
+    go(0, 0, 0, 0, []); return out;
   }
   /* The cheapest plan for each number of packages: [{ packages, cost, parts: [{ seller, n, cards, post, cost, take }] }],
      fewest packages first; only plans that are cheaper than every one with fewer packages. The last one is the cheapest. */

@@ -87,11 +87,15 @@ const CMO = (() => {
         let left = Math.max(cap[c], list.reduce((a, of) => a + kq(of), 0));
         for (const of of list) {
           if (left <= 0) break;
-          const q = Math.min(of.qty, left);
+          const lot = of.lot > 1 && kq(of) % of.lot === 0 ? of.lot : 0; // only sold so many at once
+          const q = lot ? Math.floor(Math.min(of.qty, cap[c]) / lot) * lot : Math.min(of.qty, left);
+          if (!q) continue;
           const x = { c, price: of.price, qty: q, ref: of };
+          if (lot) x.lot = lot;
           if (kq(of)) x.keep = Math.min(kq(of), q);
           s.offers.push(x);
-          left -= q; n += q; v += q * of.price;
+          if (!lot) left -= q; // dearer single copies can still be needed next to a lot
+          n += q; v += q * of.price;
         }
       });
       delete s.byCard;
@@ -109,7 +113,7 @@ const CMO = (() => {
     const groups = new Map();
     for (const s of sellers) {
       const cs = new Set(s.offers.map(x => x.c));
-      if (cs.size !== 1 || s.kept) continue; // a seller with copies already in the cart is never pruned
+      if (cs.size !== 1 || s.kept || s.offers.some(x => x.lot)) continue; // a seller with copies already in the cart, or lots, is never pruned
       const c = s.offers[0].c;
       const units = [];
       for (const x of s.offers) for (let q = 0; q < x.qty; q++) units.push(x.price);
@@ -164,6 +168,7 @@ const CMO = (() => {
         const lo = x.keep ? Math.min(x.keep, x.qty, remain[x.c]) : 0;
         if (lo) remain[x.c] -= lo;
         bounds.push(`${lo} <= ${n} <= ${x.qty}`); gen.push(n);
+        if (x.lot) { const w = 'w' + n; rows.push([`s${n}`, [[1, n], [-x.lot, w]], '=', 0]); bounds.push(`0 <= ${w} <= ${x.qty / x.lot}`); gen.push(w); }
         const u = Math.min(x.qty, needs[x.c]);
         rows.push([`l${n}`, [[1, n], ...ys.map(y => [-u, y])], '<=', 0]);
       });
@@ -340,16 +345,32 @@ const CMO = (() => {
       if (!(need > 0)) return;
       const units = [];
       model.sellers.forEach((s, si) => s.offers.forEach((x, oi) => {
-        if (x.c === c) for (let q = 0; q < x.qty; q++) units.push({ si, oi, p: x.price });
+        if (x.c === c) for (let q = 0, k = x.lot || 1; q < x.qty; q += k) units.push({ si, oi, p: x.price, k });
       }));
       units.sort((a, b) => a.p - b.p);
-      for (const u of units.slice(0, need)) {
+      let left = need;
+      for (const u of units) {
+        if (!left) break;
+        if (u.k > left) continue;
         if (!take.has(u.si)) take.set(u.si, new Map());
         const m = take.get(u.si);
-        m.set(u.oi, (m.get(u.oi) || 0) + 1);
+        m.set(u.oi, (m.get(u.oi) || 0) + u.k); left -= u.k;
       }
     });
     return planFrom(model, needs, new Map([...take].map(([si, m]) => [si, [...m]])), { naive: true });
+  }
+
+  /* What sellers write next to an offer, as far as it changes what one can buy. lot: only so many at once ("Playsets only"
+     = 4), no: not for sale ("reserved for Max"), min: least worth of an order in euros. The rest is advertising. */
+  const ONLY = '(?:only|just|exclusively|nur|ausschlie(?:ß|ss)lich|solo|sólo|solamente|soltanto|[uú]nicamente|uniquement|seulement|exclusivement|apenas|só|somente|alleen|enkel)';
+  const FOUR = '(?:play[ -]?sets?|sets? of (?:4|four)|4er[ -]?sets?|x ?4|4 ?x|vierers?[ -]?sets?)(?! ?\\d)(?!\\W*(?:left|available|in stock|noch|übrig|verf|restant|dispo))';
+  const GLUE = '(?:\\W+(?:sold|sell|selling|sale|for|as|in|by|a|an|the|full|whole|complete|vendo|vendu|vendus|venta|en|de|par|al?|il|un|una|per|completi?|completos?|als?|im|ganze[ns]?|komplette[ns]?|volle[ns]?|verkaufe|verkauf|te koop))*';
+  const LOT = new RegExp(`(?<![\\wäöüß])${ONLY}${GLUE}\\W+${FOUR}|${FOUR}${GLUE}\\W+${ONLY}(?![\\wäöüß])|${FOUR}\\W+(?:no|not|kein|keine|pas|nicht)\\W+(?:\\w+\\W+){0,2}?(?:singles?|einzel\\w*|unit\\w*|suelt\\w*)`, 'i');
+  const KEPT = /\br[eé]serv(?:ed|iert|ée?|ad[oa]|at[oa])(?![a-zà-ÿ])|\b(?:do not|don.?t|please not) (?:buy|order)\b|\bnot for sale\b|\bnicht (?:kaufen|bestellen)\b|\bunverk(?:ä|ae)uflich\b|\bno comprar\b|\bnon (?:comprare|acquistare)\b|\bne pas (?:acheter|commander)\b/i;
+  const LEAST = /(?:\bmin(?:dest\w*|imum|imo|imal\w*|imale)?\b|m[íi]nimo\b)[^\n\d€]{0,26}(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:€|eur\b|euros?\b)|(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:€|eur|euros?)\s*(?:min\b|minimum|mindest|m[íi]nimo)/i;
+  function noteOf(text) {
+    const t = String(text || '').replace(/\s+/g, ' ').trim(), m = t.match(LEAST);
+    return { note: t.slice(0, 160), lot: LOT.test(t) ? 4 : 1, no: KEPT.test(t), min: m ? parseFloat((m[1] || m[2]).replace(',', '.')) : 0 };
   }
 
   /* How much of all offers comes from a seller country (two fully recorded markets, December 2026). Cardmarket answers with
@@ -362,6 +383,6 @@ const CMO = (() => {
     return out;
   }
 
-  return { money, salesNum, cardsForWeight, makeTiers, mergeTiers, shipFor, prepare, cutoff, naiveCart, buildLP, solveMILP, solveDP, planFrom, share, together };
+  return { money, salesNum, cardsForWeight, makeTiers, mergeTiers, shipFor, prepare, cutoff, naiveCart, buildLP, solveMILP, solveDP, planFrom, noteOf, share, together };
 })();
 if (typeof module !== 'undefined') module.exports = CMO;

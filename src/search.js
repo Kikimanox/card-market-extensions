@@ -67,7 +67,7 @@ const CMS = (() => {
     const lowest = () => { for (const x of store.offers.values()) if (at.has(x.key) && !(low.get(x.key) <= x.price)) low.set(x.key, x.price); };
     const shopKey = (seller, list) => `${seller}|${list}`;
     const ok = x => !x.cannotBuy && !(x.customs && rules.excludeCustoms) && tiers[x.country] && !banned.has(x.seller) && CMO.salesNum(x.sales) >= rules.minSales;
-    const allowed = x => at.has(x.key) && ok(x) && (!o.accept || o.accept(x, cards[at.get(x.key)]));
+    const allowed = x => at.has(x.key) && ok(x) && !x.no && !(x.lot > needs[at.get(x.key)]) && (!o.accept || o.accept(x, cards[at.get(x.key)]));
     const live = () => { const out = []; for (const x of store.offers.values()) if (allowed(x)) out.push(x); return out; };
     const tiersOf = x => (x.trackedOnly ? tiers[x.country].tracked : tiers[x.country].all);
 

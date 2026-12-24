@@ -132,13 +132,15 @@ const CMC = (() => {
   }
   function basics(r, tips) {
     const exp = r.querySelector('a[href*="/Expansions/"]');
-    return {
+    return Object.assign(CMO.noteOf(noteText(r)), {
       id: (r.id || '').replace(/\D/g, ''), price: priceOf(r), qty: parseInt(r.querySelector('.item-count')?.textContent, 10) || 0,
       cond: (r.querySelector('.article-condition') || r.querySelector('.badge'))?.textContent.trim() || '', lang: tips.find(t => LANGS[t]) || '',
       exp: exp ? exp.textContent.trim() || exp.getAttribute('href').split('/').pop().replace(/-/g, ' ') : '', pid: CM.productOf(r),
-    };
+    });
   }
-  const good = x => x.id && x.price >= 0 && x.qty > 0 && !(LANGS[x.lang] && off(LANGS[x.lang]));
+  // what the seller wrote next to it (the same text is there twice, the second time for phones)
+  const noteText = r => { const e = r.querySelector('.product-comments'), s = e && (e.querySelector('.fst-italic') || e); return s ? s.textContent : ''; };
+  const good = x => !x.no && x.id && x.price >= 0 && x.qty > 0 && !(LANGS[x.lang] && off(LANGS[x.lang]));
   let dest = ''; // the buyer's country, from "Avg. delivery time from Spain to Germany"
   function listRows(d) {
     const rows = [...d.querySelectorAll('.article-row')].map(r => {
@@ -609,7 +611,7 @@ const CMC = (() => {
     return out;
   }
 
-  return { EN, HERE, CONDS, LANGS, NON_EU, off, keyOf, sameCard, resolve, wantsRows, newList, addLines, planChanges, applyChanges, copyList, renameList, deleteList, plainName, begin, stop, seconds, sleep, page: getDoc, pagesOf, list, dropFrame, shop, shopPage, offerOf, cartList, showTotal, shopUrl, lists, wantsList, addPackage, inCart, cartTotal, cartCount, codeOf,
+  return { EN, HERE, CONDS, LANGS, NON_EU, off, keyOf, sameCard, resolve, wantsRows, newList, addLines, planChanges, applyChanges, copyList, renameList, deleteList, plainName, begin, stop, seconds, sleep, page: getDoc, pagesOf, list, dropFrame, noteText, shop, shopPage, offerOf, cartList, showTotal, shopUrl, lists, wantsList, addPackage, inCart, cartTotal, cartCount, codeOf,
     left: () => Math.max(0, HOURLY - recent()), freeAgain, history: { get: () => (recent(), opened), set: a => { opened = Array.isArray(a) ? a.slice() : []; } },
     get dest() { return dest; }, get pages() { return run; },
     _test: { PACE, cartCount, cartRows, listRows, shopRows, wantsTiles, wantsCards, listUrl, set(o) { Object.assign(PACE, o); tokens = PACE.burst; } } };

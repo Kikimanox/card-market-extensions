@@ -69,6 +69,7 @@ html.cm-own .parallax-mirror,html.cm-own .parallax-container{display:none!import
 .cm-line small.full{color:var(--cm-gold);opacity:1}
 .cm-line[class*=cm-t]{color:var(--cm-t,var(--cm-dim))}
 .cm-line.no span{text-decoration:line-through;opacity:.6}
+.cm-says .product-comments .fst-italic{color:var(--cm-gold)!important;opacity:1}
 .cm-few .col-offer .item-count,.cm-few .mobile-offer-container .item-count{color:var(--cm-gold)!important;font-weight:700}
 .article-row.cm-nopost>*{opacity:.42}
 .article-row.cm-nopost:hover>*{opacity:.85}
@@ -104,7 +105,7 @@ html.cm-own .parallax-mirror,html.cm-own .parallax-container{display:none!import
 #cm-best .cm-bbq.sure{border-color:transparent;padding-left:4px}.cm-bbq.sure>i{font-style:normal;font-size:20px;line-height:1;color:var(--cm-good)}
 #cm-best .cm-bbq.wait button{align-self:center;padding:3px 12px;border:1px solid var(--cm-line);border-radius:3px;background:var(--cm-panel2)}#cm-best .cm-bbq.wait button:hover{border-color:var(--cm-dim)}
 .cm-bbs .cm-switch{margin-left:auto}
-#cm-best .cm-bbx{margin-top:9px;padding:7px 11px;border-left:4px solid var(--cm-red);background:var(--cm-panel2)}
+#cm-best .cm-bbl{margin-top:9px;color:var(--cm-gold)}#cm-best .cm-bbx{margin-top:9px;padding:7px 11px;border-left:4px solid var(--cm-red);background:var(--cm-panel2)}
 #cm-strip{flex:0 0 100%;width:100%;margin:18px 0 4px;color:var(--cm-text)}
 #cm-strip>p{margin:0 0 8px;font-size:14px}#cm-strip>p span{color:var(--cm-dim)}
 .cm-tiles{display:flex;gap:10px;overflow-x:auto;padding-bottom:8px;scrollbar-width:thin}
@@ -314,3 +315,4 @@ html.cm-wide #cm-editor{--w:2280px}html.cm-wide #cm-lists{--w:1840px}
 .cm-shfoot{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px 18px;margin-top:10px;font-size:13px}.cm-shfoot .cm-drop summary{height:28px;padding:0 26px 0 9px;border:1px solid var(--cm-line);border-radius:3px;background:var(--cm-panel2);line-height:26px}
 .cm-wanted{margin-left:8px;padding:1px 7px;border-radius:3px;background:var(--cm-cream);color:var(--cm-ink);font-size:12px;font-weight:600;white-space:nowrap}
 @media(max-width:991px){.cm-shrow{grid-template-columns:46px 1fr 96px}.cm-shrow>:nth-child(n+3){grid-column:2/-1;text-align:left}}
+.cm-shsays{display:block;color:var(--cm-gold)!important}.cm-ui .cm-shless{color:var(--cm-gold)!important}
