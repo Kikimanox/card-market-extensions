@@ -3,7 +3,16 @@
 A userscript for buying **One Piece** singles on [Cardmarket](https://www.cardmarket.com/en/OnePiece). It shows what an offer
 really costs with post, which version of a card it really is, and finds the cheapest way to buy one card or a whole deck.
 
-It is a private hobby project and has nothing to do with Cardmarket or Bandai.
+## Disclaimer
+
+- **Everything runs locally**, in your own browser and with your own login. There is no server and no tracking. Nothing about
+  you is collected, and no prices or offers are published or passed on anywhere.
+- **Cardmarket's rules.** Their [General Terms and Conditions](https://www.cardmarket.com/en/OnePiece/Policies/GeneralTermsAndConditions)
+  (as of December 2026) do not mention userscripts or automation. They do let Cardmarket limit or close accounts whose use
+  harms the marketplace. That is why the script reads pages slowly and only so many an hour, stops at every human check, and
+  never pays or checks out. What is fine is still Cardmarket's decision, and rules can change, so **use it at your own risk**.
+- **Not official.** This is a private hobby project. It is not made by, connected with or approved by Cardmarket or Bandai. If
+  something here is a problem, please [open an issue](https://github.com/Kikimanox/card-market-extensions/issues).
 
 ## Install
 
