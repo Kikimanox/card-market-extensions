@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.5.0
+- **New script: OPlayTCG: Export for Cardmarket 1.0.0.** Adds "Export for CM" next to "Proxies" in OPlayTCG's deck builder. Set
+  how many of each card you are missing, then copy the list or open it on Cardmarket.
+- *New list* on the want list page takes over a list from that script: name and cards are filled in, creating it stays a click.
+- Fixed: "Create it on Cardmarket", pressed before the card catalog had loaded, made an empty list.
+
 ## 4.4.0
 - **A seller's page: what you see is what you get.** Every card has a checkbox, and the cart gets exactly what is shown and
   ticked. A want list picked on top now leaves out all other cards, in the total too. Ticks and amounts survive a reload.

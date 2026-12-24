@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket Optimizer v2
 // @namespace    kiki.cardmarket.optimizer
-// @version      4.4.0
+// @version      4.5.0
 // @description  One Piece cards on Cardmarket: cheapest cart for a want list, real version and post on every offer, best buy for several copies, card languages on and off, want lists as a deck builder.
 // @homepageURL  https://github.com/Kikimanox/card-market-extensions
 // @supportURL   https://github.com/Kikimanox/card-market-extensions/issues
@@ -780,7 +780,7 @@ const CAT = (() => {
   function parse(text) {
     const got = new Map(), odd = [];
     for (const raw of text.split(/\r?\n/)) {
-      const line = raw.trim(), front = line.match(/^(\d{1,2})\s*x?\s*(?=[^\d\s-])/i), rest = front ? line.slice(front[0].length) : line;
+      const line = raw.trim(), front = line.match(/^(\d{1,2})(?:\s*x\s*|\s+|(?=[A-Z]{1,4}\d{0,2}-\d{2,3}))(?=\S)/i), rest = front ? line.slice(front[0].length) : line;
       if (!line || /^(\/\/|#)/.test(line) || /^((main )?deck|leaders?|characters?|events?|stages?|don!*)\W*\d*\W*$/i.test(line)) continue; // headings
       const m = rest.match(/([A-Za-z]{1,4}\d{0,2}-\d{2,3})/), card = m && byCode.get(m[1].toUpperCase());
       if (!card) { odd.push(line); continue; }
@@ -2661,9 +2661,9 @@ const LISTS = (() => {
   let dlg = null;
   function dialog(html, act) {
     close();
-    dlg = document.createElement('dialog'); dlg.className = 'cm-dialog cm-ui'; dlg.innerHTML = html; dlg._act = act;
-    document.body.append(dlg); dlg.showModal();
-    dlg.addEventListener('close', () => { dlg?.remove(); dlg = null; });
+    const el = document.createElement('dialog'); dlg = el; el.className = 'cm-dialog cm-ui'; el.innerHTML = html; el._act = act;
+    document.body.append(el); el.showModal();
+    el.addEventListener('close', () => { el.remove(); if (dlg === el) dlg = null; });
     dlg.addEventListener('click', e => { if (e.target === dlg) { close(); return; } const b = e.target.closest('[data-d]'); if (b) act(b.dataset.d, b, dlg); });
     return dlg;
   }
@@ -2715,15 +2715,24 @@ const LISTS = (() => {
       (d, b, el) => { const n = CMC.plainName($('[data-name]', el).value); if (d === 'yes' && !n) { $('[data-name]', el).focus(); return; } close(); if (d === 'yes') then(n); });
     $('[data-name]', dlg).select();
   }
-  function newDialog(text = '') {
-    const el = dialog(`<h2>New want list</h2><label class="cm-f">Name<input type="text" maxlength="30" data-name placeholder="New deck"></label><label class="cm-f">Deck list, if you have one<textarea data-text rows="9" spellcheck="false" placeholder="4xOP14-118&#10;4 Nami (EB05-055)&#10;EB05-050 x3">${esc(text)}</textarea></label><p class="cm-dim" data-read>One card per line. Lists copied from OPlayTCG work as they are.</p><div class="cm-row end"><button type="button" class="cm-btn cream" data-d="yes"><b>Create it on Cardmarket</b><small>about 10 seconds</small></button><button type="button" class="cm-btn" data-d="no">Cancel</button></div>`, async (d, b, box) => {
-      const name = CMC.plainName($('[data-name]', box).value) || 'New deck', got = CAT.loaded ? CAT.parse($('[data-text]', box).value) : { cards: [] };
+  /* A list handed over by another page, behind the # of the address: #new-list={"name":"…","text":"4 Nami EB05-055\n…"}.
+     The script for OPlayTCG's deck builder does that. It only fills in the window, creating the list stays a click. */
+  function handed() {
+    if (!location.hash.startsWith('#new-list=')) return null;
+    try { const x = JSON.parse(decodeURIComponent(location.hash.slice(10))); return { name: CMC.plainName(String(x.name || '')), text: String(x.text || '').slice(0, 9000) }; } catch (e) { return { name: '', text: '' }; }
+  }
+  function takeOver() { const x = handed(); if (x && !dlg) newDialog(x.text, x.name); }
+  addEventListener('hashchange', () => { if ($('#cm-lists')) takeOver(); });
+  function newDialog(text = '', name = '') {
+    const el = dialog(`<h2>New want list</h2><label class="cm-f">Name<input type="text" maxlength="30" data-name placeholder="New deck" value="${esc(name)}"></label><label class="cm-f">Deck list, if you have one<textarea data-text rows="9" spellcheck="false" placeholder="4xOP14-118&#10;4 Nami (EB05-055)&#10;EB05-050 x3">${esc(text)}</textarea></label><p class="cm-dim" data-read>One card per line. Lists copied from OPlayTCG work as they are.</p><div class="cm-row end"><button type="button" class="cm-btn cream" data-d="yes"><b>Create it on Cardmarket</b><small>about 10 seconds</small></button><button type="button" class="cm-btn" data-d="no">Cancel</button></div>`, async (d, b, box) => {
+      const name = CMC.plainName($('[data-name]', box).value) || 'New deck', lines = $('[data-text]', box).value;
       close(); if (d !== 'yes') return;
-      const l = await job(`Creating ${name}`, say => make(name, got.cards.map(x => fresh(x.card, x.n)), say), drawHome);
+      const l = await job(`Creating ${name}`, async say => { if (lines.trim()) await CAT.ready(); return make(name, lines.trim() ? CAT.parse(lines).cards.map(x => fresh(x.card, x.n)) : [], say); }, drawHome);
       if (l) goTo(l, `"${l.name}" is on Cardmarket.`);
     });
     const read = () => { const t = $('[data-text]', el).value, r = CAT.loaded && t.trim() ? CAT.parse(t) : null; $('[data-read]', el).textContent = r ? `${plural(r.cards.length, 'card')}, ${plural(sum(r.cards, x => x.n), 'copy', 'copies')} recognised.${r.odd.length ? ` Not understood: ${r.odd.slice(0, 3).join(' / ')}` : ''}` : 'One card per line. Lists copied from OPlayTCG work as they are.'; };
-    $('[data-text]', el).addEventListener('input', read); $('[data-name]', el).focus(); CAT.ready().then(read, () => {});
+    $('[data-text]', el).addEventListener('input', read); $('[data-name]', el).focus(); $('[data-name]', el).select(); CAT.ready().then(read, () => {});
+    el.addEventListener('close', () => { if (handed()) history.replaceState(history.state, '', location.pathname + location.search); }); // until then it survives a reload
   }
 
   /* ==================== the editor ==================== */
@@ -3010,12 +3019,13 @@ const LISTS = (() => {
   CAT.onRenew(() => { if ($('#cm-list') && E) { E.base.concat(E.items).forEach(x => { const c = cardOf(x); if (c) x.meta = c.meta; }); seek(); draw(); } if ($('#cm-lists')) drawHome(); });
   const plainHash = () => ['', '#', '#lists'].includes(location.hash);
   PAGES.add({ name: 'list', id: 'cm-editor', title: 'Want list', when: () => S.lists && !!listId() && plainHash(), mount: mountList });
-  PAGES.add({ name: 'lists', id: 'cm-lists', title: 'Want lists', when: () => S.lists && HOME.test(location.pathname) && plainHash(), mount(box) {
+  PAGES.add({ name: 'lists', id: 'cm-lists', title: 'Want lists', when: () => HOME.test(location.pathname) && ((S.lists && plainHash()) || !!handed()), mount(box) {
     box.classList.add('cm-ui');
     box.addEventListener('click', e => { const b = e.target.closest('button[data-act]'); if (b && !b.disabled && homeActs[b.dataset.act]) homeActs[b.dataset.act](b); });
     drawHome();
     CMC.lists(true).then(l => { tiles = l; drawHome(); }, e => { error = e.message; drawHome(); });
     recall().then(drawHome); CAT.ready().then(drawHome, () => {}); CAT.details().catch(() => {});
+    takeOver();
   } });
   // the way back from Cardmarket's own page
   function original() {

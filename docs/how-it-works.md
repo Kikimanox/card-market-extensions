@@ -105,6 +105,13 @@ Only through Cardmarket's own forms, filled in and pressed in a hidden frame. Tw
 Before anything is saved the list must look exactly like when it was opened. If it was changed in another tab, nothing is
 sent, and the newer list can be loaded with one's own changes on top. After saving the list is read again and compared.
 
+## From OPlayTCG to a want list
+`oplaytcg-cardmarket-export.user.js` reads the deck from the piles in the deck builder: the number and name from their labels,
+the card code from the picture's address. It opens `/en/OnePiece/Wants#new-list=` followed by the name and the lines as JSON.
+The part behind the `#` is never sent to a server. The want list page fills its window for a new list from it, cuts odd signs
+and very long texts, and creates nothing by itself. Any other page could open such an address too, so it stays that way. The
+export window is laid out by the script's own styles and only takes colours, fonts and the big buttons from the site.
+
 ## Being a good guest
 Pages are opened one after the other with a pause of about two seconds and a longer rest now and then, never more than 200 in
 an hour. When Cardmarket asks for a human check or a login, everything stops, the page says so and what was found is kept.

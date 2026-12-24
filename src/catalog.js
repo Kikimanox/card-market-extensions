@@ -223,7 +223,7 @@ const CAT = (() => {
   function parse(text) {
     const got = new Map(), odd = [];
     for (const raw of text.split(/\r?\n/)) {
-      const line = raw.trim(), front = line.match(/^(\d{1,2})\s*x?\s*(?=[^\d\s-])/i), rest = front ? line.slice(front[0].length) : line;
+      const line = raw.trim(), front = line.match(/^(\d{1,2})(?:\s*x\s*|\s+|(?=[A-Z]{1,4}\d{0,2}-\d{2,3}))(?=\S)/i), rest = front ? line.slice(front[0].length) : line;
       if (!line || /^(\/\/|#)/.test(line) || /^((main )?deck|leaders?|characters?|events?|stages?|don!*)\W*\d*\W*$/i.test(line)) continue; // headings
       const m = rest.match(/([A-Za-z]{1,4}\d{0,2}-\d{2,3})/), card = m && byCode.get(m[1].toUpperCase());
       if (!card) { odd.push(line); continue; }

@@ -10,7 +10,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent
 OUT = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT
-VERSION = "4.4.0"
+VERSION = "4.5.0"
 NAME = "cardmarket-optimizer-v2.user.js"
 REPO = "https://github.com/Kikimanox/card-market-extensions"
 UPDATE = f"https://raw.githubusercontent.com/Kikimanox/card-market-extensions/main/{NAME}"

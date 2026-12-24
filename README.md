@@ -1,7 +1,11 @@
 # Card market extensions
 
-A userscript for buying **One Piece** singles on [Cardmarket](https://www.cardmarket.com/en/OnePiece). It shows what an offer
-really costs with post, which version of a card it really is, and finds the cheapest way to buy one card or a whole deck.
+Two userscripts for buying **One Piece** singles on [Cardmarket](https://www.cardmarket.com/en/OnePiece):
+
+- **Cardmarket Optimizer v2** shows what an offer really costs with post, which version of a card it really is, and finds the
+  cheapest way to buy one card or a whole deck.
+- **OPlayTCG: Export for Cardmarket** turns a deck from [OPlayTCG's deck builder](https://oplaytcg.com/en/deck-builder) into a
+  want list, with only the cards you are missing.
 
 ## Disclaimer
 
@@ -9,21 +13,23 @@ really costs with post, which version of a card it really is, and finds the chea
   you is collected, and no prices or offers are published or passed on anywhere.
 - **Cardmarket's rules.** Their [General Terms and Conditions](https://www.cardmarket.com/en/OnePiece/Policies/GeneralTermsAndConditions)
   (as of December 2026) do not mention userscripts or automation. They do let Cardmarket limit or close accounts whose use
-  harms the marketplace. That is why the script reads pages slowly and only so many an hour, stops at every human check, and
+  harms the marketplace. That is why the optimizer reads pages slowly and only so many an hour, stops at every human check, and
   never pays or checks out. What is fine is still Cardmarket's decision, and rules can change, so **use it at your own risk**.
-- **Not official.** This is a private hobby project. It is not made by, connected with or approved by Cardmarket or Bandai. If
-  something here is a problem, please [open an issue](https://github.com/Kikimanox/card-market-extensions/issues).
+- **Not official.** This is a private hobby project. It is not made by, connected with or approved by Cardmarket, OPlayTCG or
+  Bandai. If something here is a problem, please [open an issue](https://github.com/Kikimanox/card-market-extensions/issues).
 
 ## Install
 
 1. Install [Tampermonkey](https://www.tampermonkey.net/) in your browser.
-2. Open **[cardmarket-optimizer-v2.user.js](https://raw.githubusercontent.com/Kikimanox/card-market-extensions/main/cardmarket-optimizer-v2.user.js)** and press *Install*.
-3. Reload Cardmarket.
+2. Open the script you want and press *Install*:
+   - **[cardmarket-optimizer-v2.user.js](https://raw.githubusercontent.com/Kikimanox/card-market-extensions/main/cardmarket-optimizer-v2.user.js)**
+   - **[oplaytcg-cardmarket-export.user.js](https://raw.githubusercontent.com/Kikimanox/card-market-extensions/main/oplaytcg-cardmarket-export.user.js)**
+3. Reload Cardmarket or OPlayTCG.
 
 **Updates** come by themselves: Tampermonkey looks here for a newer version from time to time. To get one right away, open the
 link above again, or use *Check for userscript updates* in Tampermonkey's menu.
 
-## What it does
+## Cardmarket Optimizer v2
 
 ### On every card page
 - **The real version of each offer.** Cardmarket's "all offers" page mixes base cards, alt arts, promos and Asian prints under
@@ -60,9 +66,23 @@ link above again, or use *Check for userscript updates* in Tampermonkey's menu.
 - **Optimizer v2**: the cheapest cart for a whole want list, or for several together, post included. It reads the offers
   calmly, keeps improving the cart, and can put the packages in your Cardmarket cart. It never pays or checks out.
 
+## OPlayTCG: Export for Cardmarket
+
+Next to *Proxies* in the deck builder there is a new button, **Export for CM**. Its window works like the one for proxies: set
+how many of each card you are missing, take off what you have with one click, and the list on the right follows.
+
+- **Copy the list** and paste it wherever you make a want list, one card per line, like `4 Nami EB05-055`.
+- **Open as new want list** opens Cardmarket in a new tab with name and list filled in. This needs *Cardmarket Optimizer v2*,
+  4.5.0 or newer. Nothing is created before you press the button there.
+- Your numbers are remembered for each deck. When the deck changes, what you own stays the same.
+
+The deck is only read, never changed.
+
 ## Privacy
 
-Everything runs in your browser. There is no server and no tracking, and the script never sees your password. It talks to:
+Everything runs in your browser. There is no server and no tracking, and the scripts never see your password. The export script
+talks to nobody: a list handed over to Cardmarket stands behind the `#` of the address, and that part never leaves the browser.
+Cardmarket Optimizer v2 talks to:
 
 | Address | What for |
 |---|---|
@@ -72,11 +92,12 @@ Everything runs in your browser. There is no server and no tracking, and the scr
 | `cdn.jsdelivr.net` | the solver of the optimizer |
 | `raw.githubusercontent.com` | the official card list, and updates of this script |
 
-Settings stay in Tampermonkey, the card catalog and drafts of want lists in your browser's database.
+Settings stay in Tampermonkey, the card catalog and drafts of want lists in your browser's database, the numbers of an export
+in the browser's storage for OPlayTCG.
 
 ## Good to know
 
-- Pages are opened one after the other, slowly, and at most 200 an hour. If Cardmarket asks for a human check, the script
+- Pages are opened one after the other, slowly, and at most 200 an hour. If Cardmarket asks for a human check, the optimizer
   stops and shows you the link. It never clicks such a check.
 - Cardmarket only wants cards in a cart that you are going to buy.
 - Prices called "usually" are Cardmarket's price trend from the night before.
@@ -84,7 +105,8 @@ Settings stay in Tampermonkey, the card catalog and drafts of want lists in your
 
 ## Build it yourself
 
-You need Python 3. There are no packages to install.
+The export script is one file, written by hand. The optimizer is put together from `src/`. You need Python 3, there are no
+packages to install.
 
 ```
 python build.py            # writes cardmarket-optimizer-v2.user.js
