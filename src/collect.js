@@ -41,7 +41,7 @@ const CMC = (() => {
      a minute. Much faster reading gets an account logged out, and hours of steady reading bring up Cloudflare's "Verify
      you are human". That check is never clicked or worked around here: the page links to it and waits. */
   const PACE = { burst: 5, refill: 15000, quick: [1300, 700], calm: [1800, 1400], restEvery: 80, rest: 45000, answer: 15000 };
-  // so at most 200 pages an hour (a search needs about 60 to 90, two decks up to 160); filling the cart may use 60 more
+  // so at most 200 pages an hour (a search needs about 60 to 70, two decks up to 130); filling the cart may use 60 more
   const HOUR = 3600e3, HOURLY = 200, CART_EXTRA = 60;
   let opened = []; // when pages were opened in the last hour; the page saves it between visits
   const recent = () => { const cut = Date.now() - HOUR; opened = opened.filter(t => t > cut); return opened.length; };
@@ -189,12 +189,19 @@ const CMC = (() => {
   /* Everything a seller has from one wants list: their shop with Cardmarket's own wants filter, cheapest first,
      20 offers per page. */
   const shopUrl = (seller, listId, page = 1, base = EN) => `${base}/Users/${encodeURIComponent(seller)}/Offers/Singles?sortBy=price_asc&idWantslist=${listId}${page > 1 ? `&site=${page}` : ''}`;
-  function shopRows(d, cards) {
+  function shopRows(d, cards) { // cards: the ones of the wants list, null = whatever the page shows
+    if (!cards) return [...d.querySelectorAll('.article-row')].map(offerOf).filter(x => x && good(x));
     const byPath = new Map(cards.filter(c => c.mode === 'product').map(c => [path(c.url), c])), byCode = new Map(cards.filter(c => c.mode === 'any').map(c => [c.code, c]));
     return [...d.querySelectorAll('.article-row')].map(r => {
       const a = r.querySelector('a[href*="/Products/"]'), card = a && (byPath.get(path(a.getAttribute('href'))) || byCode.get(codeOf(a.textContent)));
       return card ? Object.assign(basics(r, tipsOf(r)), { key: card.key }) : null;
     }).filter(x => x && good(x));
+  }
+  // an offer in a shop as it stands on the page, with its card
+  const offerOf = r => { const a = r.querySelector('a[href*="/Products/"]'); return a ? Object.assign(basics(r, tipsOf(r)), { name: a.textContent.trim().replace(/\s+/g, ' '), code: codeOf(a.textContent), path: path(a.getAttribute('href')) }) : null; };
+  async function shopPage(seller, listId, page) {
+    const d = await getDoc(shopUrl(seller, listId, page));
+    return { rows: [...d.querySelectorAll('.article-row')].map(offerOf).filter(x => x && good(x)), more: pagesOf(d) > page };
   }
   const pagesOf = d => +((d.body.textContent.match(/Page\s+\d+\s+of\s+(\d+)/) || [])[1] || 1);
   async function shop(seller, listId, page, cards) {
@@ -223,9 +230,14 @@ const CMC = (() => {
     const here = fromThisPage ? wantsTiles(document) : [];
     return here.length ? here : wantsTiles(await getDoc(`${EN}/Wants`));
   }
+  // several chosen versions: the row names them, the catalog knows their numbers (once it is loaded)
+  function resolve(rows) {
+    if (CAT.loaded) for (const r of rows) if (r.products === null && r.sets.length) { const c = CAT.card(r.code) || CAT.byMeta((CAT.product(r.pic) || {}).meta); r.products = c ? CAT.picked(c, r.sets) : null; }
+    return rows;
+  }
   // every row of a list page as it is on Cardmarket
   function wantsRows(d) {
-    return [...d.querySelectorAll('main table tbody tr')].map(tr => {
+    return resolve([...d.querySelectorAll('main table tbody tr')].map(tr => {
       const a = tr.querySelector('td.name a, a[href*="/Products/"], a[href*="/Cards/"]'), amount = tr.querySelector('td.amount');
       if (!a || !amount) return null;
       const p = path(a.getAttribute('href')), name = a.textContent.trim().replace(/\s+/g, ' '), langBox = tr.querySelector('td.languages'), set = tr.querySelector('td.expansion');
@@ -235,10 +247,10 @@ const CMC = (() => {
         want: tr.querySelector('input[name="checkWantsRow[]"]')?.dataset.idWant || '', path: p, name, code: codeOf(name), n: parseInt(amount.textContent, 10) || 1,
         langs: [...new Set((langBox ? tipsOf(langBox) : []).map(t => LANGS[t]).filter(Boolean))], cond: CONDS[(tr.querySelector('td.condition .badge') || tr.querySelector('td.condition'))?.textContent.replace(/[^A-Z]/g, '').slice(0, 2)] || 7,
         // chosen versions: [] = any, null = some, but the page does not say which
-        products: any ? [] : one && pic ? [pic] : null, sets: any || !set ? [] : [...set.querySelectorAll('a,span[title],span[data-bs-original-title]')].map(e => tip(e) || e.textContent.trim()).filter(Boolean),
+        products: any ? [] : one && pic ? [pic] : null, sets: any || !set ? [] : [...(set.querySelector('.expansion-symbol') ? set.querySelectorAll('.expansion-symbol') : set.querySelectorAll('a,span[title],span[data-bs-original-title]'))].map(e => tip(e) || e.textContent.trim()).filter(Boolean),
         price: CMO.money((tr.querySelector('td.buyPrice') || { textContent: '' }).textContent) || 0, art: art.startsWith('//') ? 'https:' + art : art, pic,
       };
-    }).filter(Boolean);
+    }).filter(Boolean));
   }
   // the same for the optimizer: rows of the same card with the same wishes together
   function wantsCards(d, listId) {
@@ -246,11 +258,11 @@ const CMC = (() => {
     for (const w of rows) {
       const key = keyOf(listId, w);
       if (out.has(key)) { out.get(key).need += w.n; continue; }
-      out.set(key, { key, list: String(listId), name: w.name, code: w.code, url: `${HERE}/${w.path}`, art: w.art, mode: /^Cards\//.test(w.path) ? 'any' : 'product', need: w.n, langs: w.langs, minCond: w.cond });
+      out.set(key, { key, list: String(listId), name: w.name, code: w.code, url: `${HERE}/${w.path}`, art: w.art, mode: /^Cards\//.test(w.path) ? 'any' : 'product', need: w.n, langs: w.langs, minCond: w.cond, products: w.products && w.products.length ? w.products : [] });
     }
     return Object.assign([...out.values()], { rows });
   }
-  const keyOf = (listId, w) => [listId, w.path, w.langs.join('.'), Object.keys(CONDS).find(k => CONDS[k] === w.cond)].join('|');
+  const keyOf = (listId, w) => [listId, w.path, w.langs.join('.'), Object.keys(CONDS).find(k => CONDS[k] === w.cond), ...(w.sets.length > 1 ? [w.sets.join('+')] : [])].join('|');
   async function wantsList(id) { return wantsCards(await getDoc(`${EN}/Wants/${id}`), id); }
 
   /* ---------- changing want lists ----------
@@ -350,7 +362,7 @@ const CMC = (() => {
   }
 
   const same = (a, b) => a.length === b.length && a.every(x => b.includes(x));
-  const rowKey = w => [w.want, w.n, w.langs.slice().sort().join('.'), w.cond, w.price, w.products ? w.products.join('.') : 'some'].join('|');
+  const rowKey = w => [w.want, w.n, w.langs.slice().sort().join('.'), w.cond, w.price, (w.sets || []).join('+')].join('|');
   /* What has to happen to get from before to after. Items: { want, name, code, meta, n, langs, cond, price, products };
      without want = new, missing or n = 0 = to be removed. */
   function planChanges(before, after) {
@@ -503,6 +515,13 @@ const CMC = (() => {
     const seen = new Map(), once = rows.filter(r => { const k = [r.seller, r.text, r.n, ...r.ids].join('|'), n = seen.get(k) || 0; seen.set(k, n + 1); return n % 2 === 0; });
     return copies(once) === count ? once : null;
   }
+  // everything in the cart: [{ n, seller, price, code }], null = the page could not be read
+  async function cartList() { const rows = cartRows(await getDoc(`${EN}/ShoppingCart`)); return rows && rows.map(r => ({ n: r.n, seller: r.seller, price: r.price, code: codeOf(r.text) })); }
+  // the cart was filled in a hidden frame, so the total in this page's own header is updated by hand
+  function showTotal(x) {
+    const link = document.querySelector('header a[href*="ShoppingCart"]'), w = link && document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+    for (let n; w && (n = w.nextNode());) if (/\d,\d{2}/.test(n.data)) { n.data = n.data.replace(/\d[\d.]*,\d{2}/, x.toFixed(2).replace('.', ',')); return; }
+  }
   // how many copies of some offers are in the cart: [{ id, want, seller, price, code, name }] -> Map id -> copies
   async function inCart(offers) {
     const d = await getDoc(`${EN}/ShoppingCart`), rows = cartRows(d), out = new Map();
@@ -590,7 +609,7 @@ const CMC = (() => {
     return out;
   }
 
-  return { EN, HERE, CONDS, LANGS, NON_EU, off, keyOf, sameCard, wantsRows, newList, addLines, planChanges, applyChanges, copyList, renameList, deleteList, plainName, begin, stop, seconds, sleep, list, dropFrame, shop, shopUrl, lists, wantsList, addPackage, inCart, cartTotal, cartCount, codeOf,
+  return { EN, HERE, CONDS, LANGS, NON_EU, off, keyOf, sameCard, resolve, wantsRows, newList, addLines, planChanges, applyChanges, copyList, renameList, deleteList, plainName, begin, stop, seconds, sleep, page: getDoc, pagesOf, list, dropFrame, shop, shopPage, offerOf, cartList, showTotal, shopUrl, lists, wantsList, addPackage, inCart, cartTotal, cartCount, codeOf,
     left: () => Math.max(0, HOURLY - recent()), freeAgain, history: { get: () => (recent(), opened), set: a => { opened = Array.isArray(a) ? a.slice() : []; } },
     get dest() { return dest; }, get pages() { return run; },
     _test: { PACE, cartCount, cartRows, listRows, shopRows, wantsTiles, wantsCards, listUrl, set(o) { Object.assign(PACE, o); tokens = PACE.burst; } } };

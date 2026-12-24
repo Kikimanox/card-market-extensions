@@ -15,6 +15,7 @@ One userscript, put together from `src/` by `build.py`. Every file is one part t
 | `pages.js` | own pages inside Cardmarket's frame, buttons in the bar, language menu, special settings |
 | `find.js` | quick search |
 | `editor.js` | want lists |
+| `shop.js` | on a seller's page: what they have from all want lists |
 | `app.js` | the optimizer page |
 | `cm.css`, `ui.css` | styles (`ui.css` is only for the optimizer page) |
 
@@ -33,23 +34,46 @@ camera icon of its row. Sets, versions and usual prices are read from the files 
 ## The best buy of one card (`best.js`)
 For every seller the cost of 1, 2... n copies is worked out: their cheapest copies plus the letter that fits. The best mix is
 then found by going through the sellers one by one and keeping, for every number of copies and packages, the cheapest way so
-far. That is exact, and takes a few milliseconds. Offers that are not on the page yet cost at least as much as the last one
-loaded, so with the cheapest letter from anywhere one can tell whether something further down could still win.
+far. That is exact, and takes a few milliseconds.
+
+**Is there something cheaper that is not on the page?** The list goes by card price, 50 at a time and 300 at most. A card for
+0,40 € with 1 € post beats one for 0,10 € with 2,55 €, but it stands far down. Every offer that is not loaded yet costs at
+least as much as the list has reached, plus the post from its country. That gives, for every country, the least a purchase
+with an unseen offer from there could cost, be it from a new seller or as an extra card in the letter of a known one. When
+that is not below the best buy for any country, the best buy is proven.
+
+Otherwise these countries are asked, with Cardmarket's own filter for the seller's country: a few at a time, together at most
+40 % of all offers, because an answer has the 50 cheapest. A country that could still win after that is asked again in a
+smaller group, at last alone. For 26 cards whose whole market was read, 4 copies took 1.5 more pages on average and 5 at
+most. The best buy was found every time, for 12 of the cards it was cheaper than the one from the first page, by 1,30 € on
+average. The order of the list is off by a cent now and then, so the largest slip seen is taken off the limit.
+
+The rows that come in are the ones of Cardmarket's page, prepared by Cardmarket's own functions like after "Show more
+results", so their cart buttons work like all others.
+
+## What a seller has for you (`shop.js`)
+Cardmarket can filter a shop by one want list. That is asked for every list, one page each, and the answers are put together:
+every offer once, with the lists that want it. How many copies are missing comes from the lists themselves, which are read
+once and again when their numbers have changed. Copies that lie in the cart already are taken off. For every want the
+cheapest fitting offers are chosen first. The results of a shop are kept for half an hour.
 
 ## The optimizer (`search.js`, `core.js`)
 A deck of 14 different cards has thousands of offers. Reading them all takes hundreds of pages, and nearly all of it is of
 no use: dear cards are bought near the top of their list, cheap ones from sellers who already send a package.
 
 1. One page per card with the 50 cheapest offers from countries with a cheap letter for many cards, for dearer cards a second
-   one with the other countries.
+   one with the countries that are cheap for a few cards. Countries with very many offers are left out of the first page:
+   they would hide the small ones, and a seller in a small country with half the deck saves more than ten cents per card.
 2. The cheapest cart is worked out exactly (a mixed-integer model, solved by HiGHS in a worker). Then the shops in that cart
    are opened, each on one page with Cardmarket's own want list filter, because a cheap common rides along for free in a
    package that is paid for anyway.
 3. Every next page goes where it can save most. The solver's marginal prices tell what each card is worth, so a shop is
-   rated by what it probably has, and a list is read deeper only when an unseen seller could still help.
+   rated by what it probably has. A card is asked for again only in those countries where an unseen seller could still help,
+   a tenth of all offers at most per page, so the answer reaches far up in price.
 4. It ends when the last pages brought nothing. The best cart so far can be used at any time.
 
-Replayed on two fully read decks, a normal search ended 0,2 to 0,3 % above the cheapest cart possible, after about 65 pages.
+Replayed on two fully read decks and 26 random variations of them, a normal search ended 0,2 to 0,3 % above the cheapest cart
+possible, after about 67 pages. After 30 pages it was 0,8 to 2,4 % above, before the countries were asked apart 3 to 6 %.
 
 ## Filling the cart
 Cardmarket's own buttons are pressed, one seller after the other. Before each click the offers are checked again (sold, fewer

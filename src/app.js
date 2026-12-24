@@ -49,7 +49,7 @@ const optimizer = () => {
     const langs = c.langs.filter(l => !CMC.off(l)), list = langs.length ? langs : S.settings.anyLang || foreign(c) ? [] : [CMC.LANGS.English];
     const minCond = S.settings.cond ? Math.min(S.settings.cond, c.minCond) : c.minCond;
     // the search knows a card by product, languages and condition, whatever list it is on
-    const filter = `${list.join('.')}/${minCond}`;
+    const filter = `${list.join('.')}/${minCond}${c.products && c.products.length > 1 ? `/${c.products.join('.')}` : ''}`;
     return Object.assign({}, c, { langs: list, minCond, filter, key: `${c.url.split('/').slice(5).join('/')}|${filter}`, lists: [c.list] });
   }
   const pathOf = x => x.key.slice(0, x.key.lastIndexOf('|'));
@@ -62,7 +62,7 @@ const optimizer = () => {
     return [...out.values()];
   }
   const copies = cards => sum(cards, c => c.need);
-  const accept = (x, c) => !CMC.off(CMC.LANGS[x.lang]) && (!c.langs.length || !x.lang || c.langs.includes(CMC.LANGS[x.lang])) && !(CMC.CONDS[x.cond] > c.minCond);
+  const accept = (x, c) => !CMC.off(CMC.LANGS[x.lang]) && (!c.langs.length || !x.lang || c.langs.includes(CMC.LANGS[x.lang])) && !(CMC.CONDS[x.cond] > c.minCond) && !(c.products && c.products.length && x.pid && !c.products.includes(x.pid));
 
   /* ---------- shipping prices ---------- */
   const countries = async () => (mem.countries = mem.countries || Object.entries(POST.COUNTRIES).map(([id, name]) => ({ id: +id, name })).sort((a, b) => (a.name < b.name ? -1 : 1)));
@@ -131,9 +131,9 @@ const optimizer = () => {
   /* n different cards on k wants lists. The numbers come from replaying real markets (test/search_sim.js); a shop is one
      page per list, so more lists need more pages. */
   const DEPTH = {
-    quick: { name: 'Quick', limit: (n, k) => 14 + 2 * n + 10 * (k - 1), patience: (n, k) => 6 * k, expect: (n, k) => 13 + 2 * n + 10 * (k - 1) },
-    normal: { name: 'Normal', limit: (n, k) => 80 + 2 * n + 30 * (k - 1), patience: (n, k) => Math.round(Math.min(14, 6 + 0.7 * n) * (k > 1 ? 1.5 : 1)), expect: (n, k) => Math.min(75 + 2 * n, 18 + 4 * n) + 20 * (k - 1) },
-    thorough: { name: 'Thorough', limit: (n, k) => 130 + 2 * n + 30 * (k - 1), patience: () => 34, expect: (n, k) => Math.min(125 + 2 * n, 45 + 6 * n) + 20 * (k - 1) },
+    quick: { name: 'Quick', limit: (n, k) => Math.round(12 + 1.5 * n + 10 * (k - 1)), patience: (n, k) => 8 * k, expect: (n, k) => Math.round(12 + 1.5 * n + 10 * (k - 1)) },
+    normal: { name: 'Normal', limit: (n, k) => 64 + 2 * n + 30 * (k - 1), patience: (n, k) => Math.round(Math.min(20, 7 + 1.4 * n) * (k > 1 ? 1.3 : 1)), expect: (n, k) => Math.round(Math.min(12 + 5.6 * n, 52 + 1.7 * n)) + 20 * (k - 1) },
+    thorough: { name: 'Thorough', limit: (n, k) => 100 + 2 * n + 30 * (k - 1), patience: () => 30, expect: (n, k) => 40 + 4 * n + 20 * (k - 1) },
   };
   const depthNow = () => DEPTH[S.settings.depth] || DEPTH.normal, listCount = () => Math.max(1, S.picked.length);
   const FRESH = 45 * 60e3; // prices read longer ago are read again by the next search
@@ -362,11 +362,8 @@ const optimizer = () => {
     mem.adding = '';
     if (gen === mem.gen) render();
   }
-  // the cart was filled in a hidden frame, so the total in this page's own header is updated by hand
   function headerTotal(x) {
-    mem.total = x;
-    const w = document.createTreeWalker(cartLink, NodeFilter.SHOW_TEXT);
-    for (let n; (n = w.nextNode());) if (/\d,\d{2}/.test(n.data)) { n.data = n.data.replace(/\d[\d.]*,\d{2}/, num(x)); return; }
+    mem.total = x; CMC.showTotal(x);
   }
 
   /* ---------- wants lists and typed decks ---------- */
@@ -451,7 +448,7 @@ const optimizer = () => {
   const put = (el, html) => { if (el && el._html !== html) { el.innerHTML = html; el._html = html; } };
   function picture(c, pid) {
     const real = pid && CAT.loaded && CAT.product(pid); if (real) return `<img class="cm-pic" src="${CAT.picture(real)}" alt="" data-peek="${real.id}" loading="lazy" decoding="async">`;
-    const card = CAT.loaded && (CAT.card(c.code) || CAT.byMeta((CAT.product((String(c.art).match(/\/(\d+)\.(?:jpg|png)/) || [])[1]) || {}).meta)), p = card && (c.mode === 'product' ? CAT.product((String(c.art).match(/\/(\d+)\.(?:jpg|png)/) || [])[1]) : null) || (card ? CAT.face(card) : null);
+    const card = CAT.loaded && (CAT.card(c.code) || CAT.byMeta((CAT.product((String(c.art).match(/\/(\d+)\.(?:jpg|png)/) || [])[1]) || {}).meta)), p = card && (c.mode === 'product' ? CAT.product((String(c.art).match(/\/(\d+)\.(?:jpg|png)/) || [])[1]) : null) || (card && c.products && c.products.length ? CAT.product(c.products[0]) : null) || (card ? CAT.face(card) : null);
     return p ? `<img class="cm-pic" src="${CAT.picture(p)}" alt="" data-peek="${p.id}" loading="lazy" decoding="async">` : c.art ? `<img src="${esc(c.art)}" alt="" loading="lazy" decoding="async">` : '';
   }
   const plain = c => c.name.replace(/\s*\([A-Z]{1,4}\d{0,2}-\d{2,3}[A-Z]?\)/, '').replace(/\s*\(V\.\d+\)$/, '');
@@ -469,7 +466,7 @@ const optimizer = () => {
     </div>
     <details class="o-how"><summary>How it works</summary><div>
       <p><b>It looks where the savings are.</b> First one page per card, for a first cart. Then it opens the shops in that cart, because a cheap common rides along for free in a package you already pay for. After every page it works the whole cart out again and picks the next page that can save the most.</p>
-      <p><b>How good is the result?</b> Replayed on two of your decks whose whole market was read, a normal search ended 0,2 to 0,3 % above the best cart possible on average, and 1,2 % at worst. Look further spends 30 more pages on what is left.</p>
+      <p><b>How good is the result?</b> Replayed on two decks whose whole market was read, a normal search ended 0,2 to 0,3 % above the best cart possible on average, and 1,3 % at worst. A quick one 0,7 to 1,9 % in half the time. Look further spends 30 more pages on what is left.</p>
       <p><b>Post</b> comes from Cardmarket's own price table: 4 cards in a 20 g letter, 17 in 50 g, 40 in 100 g, and untracked letters only up to 25 € of cards. The stamp on each package shows the price and whether it is tracked.</p>
       <p><b>Pace.</b> Pages open one after the other, calmly, and at most 200 an hour, to stay on good terms with Cardmarket. If it still asks for a human check, a link to it shows up here and the search goes on afterwards. You can use other tabs meanwhile.</p>
       <p><b>Your cart.</b> Every offer is checked again when it goes into your Cardmarket cart; sold or dearer ones are left out and shown here. The optimizer never pays or checks out.</p>
@@ -598,7 +595,7 @@ const optimizer = () => {
     if (!w) return 'Getting ready';
     if (w.what === 'last') return 'Working the cart out to the last cent';
     if (w.what === 'shop') return `Looking in ${esc(w.seller.name)}'s shop${w.seller.country ? ` (${esc(w.seller.country)})` : ''}`;
-    return `${w.deeper ? 'Looking deeper at' : 'Reading the offers for'} ${esc(plain(w.card))}`;
+    const l = w.names || []; return w.deeper ? `Looking for ${esc(plain(w.card))} in ${esc(l.length < 4 ? CM.words(l) : `${l.slice(0, 2).join(', ')} and ${l.length - 2} more countries`)}` : `Reading the offers for ${esc(plain(w.card))}`;
   }
   function renderStep() {
     const s = mem.step;

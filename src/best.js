@@ -33,14 +33,51 @@ const BEST = (() => {
     out.upTo = Array.from({ length: n + 1 }, (_, j) => Math.min(...best.map(r => (r[j] ? r[j].cost : Infinity))));
     return out;
   }
-  /* Can an offer that is not loaded yet beat this? The list goes by price, so every further card costs at least `price`;
-     post(k, value) is the cheapest letter for k cards from anywhere. */
-  function certain(list, n, price, post) {
-    if (!list.length) return false;
-    const known = list.upTo, unseen = [Infinity];
-    for (let j = 1; j <= n; j++) { unseen[j] = Infinity; for (let k = 1; k <= j; k++) unseen[j] = Math.min(unseen[j], k * price + post(k, k * price) + Math.min(known[j - k], unseen[j - k])); }
-    return unseen[n] >= list[list.length - 1].cost - 0.004;
+  /* Where could something cheaper still be? lands: seller countries that are not read to the end, [{ key, price, tiers }]:
+     every offer from there that is not on the page costs at least `price`. sellers: the ones the plans were made from, with
+     `from` = their country; they can have more copies too, and those would travel in the same letter. Returns the countries
+     that could still beat the plans, the most promising first, with the lowest total they could lead to. None left = the
+     best buy is proven. */
+  function open(list, n, lands, sellers = []) {
+    const now = list.upTo ? list.upTo[n] : Infinity, by = new Map(lands.map(l => [String(l.key), l])), post = (l, k) => { const m = CMO.shipFor(l.tiers, k, k * l.price); return m ? m.price : Infinity; };
+    // the cheapest package of k copies with something unseen in it: a seller nobody has seen yet, or a known one with more copies
+    const parcel = new Map(lands.map(l => [l.key, Array.from({ length: n + 1 }, (_, k) => (k ? k * l.price + post(l, k) : Infinity))])), steps = [];
+    for (const s of sellers) {
+      const l = by.get(String(s.from)), more = l ? [{ id: '?', price: l.price, qty: n, vat: 0 }] : [], x = ladder(l ? Object.assign({}, s, { offers: [...s.offers, ...more] }) : s, n); steps.push(x);
+      if (l) x.forEach((o, k) => { if (o && o.take.has('?')) parcel.get(l.key)[k] = Math.min(parcel.get(l.key)[k], o.cost); });
+    }
+    const any = Array(n + 1).fill(Infinity); any[0] = 0; // the least j copies can cost, whatever is still unseen
+    for (const x of steps) for (let j = n; j >= 1; j--) for (let k = 1; k <= j && k < x.length; k++) if (x[k]) any[j] = Math.min(any[j], any[j - k] + x[k].cost);
+    for (let j = 1; j <= n; j++) for (const c of parcel.values()) for (let k = 1; k <= j; k++) any[j] = Math.min(any[j], any[j - k] + c[k]);
+    return lands.map(l => ({ key: l.key, low: Math.min(...parcel.get(l.key).map((c, k) => (k ? c + any[n - k] : Infinity))) })).filter(x => x.low < now - 0.004).sort((a, b) => a.low - b.low);
   }
-  return { ladder, plans, certain };
+  /* The search for something cheaper: which seller countries to ask next. An answer has the 50 cheapest offers of the countries
+     asked, so several are asked at once as long as they hold at most 40 % of all offers. If one could still beat the plans
+     after that, it is asked again in a smaller group, at last alone. On two fully recorded markets that proved the best buy
+     of 4 copies with 1.5 pages on average and 5 at most. */
+  function hunt(part) { // part(country): how much of all offers it holds
+    const level = new Map(), done = new Set(), cap = new Map(), most = c => (cap.has(c) ? cap.get(c) : 0.4);
+    return {
+      /* post: { country: its shipping steps }, floor: what every offer that is not loaded yet costs at least.
+         -> { open: countries that could still beat the plans, ask: those to ask now, low: the least it could cost then };
+         open without ask = it cannot be told */
+      next(list, n, post, floor, sellers) {
+        const left = open(list, n, Object.keys(post).filter(c => !done.has(c)).map(c => ({ key: c, price: Math.max(floor, level.get(c) || 0), tiers: post[c] })), sellers), can = left.map(x => x.key).filter(c => most(c) > 0);
+        return { open: left.map(x => x.key), ask: CMO.together(can, can.length ? most(can[0]) : 0, part), low: left.length ? left[0].low : Infinity };
+      },
+      // the answer: prices of the offers in the order they came; all = there were no more
+      got(ask, prices, all) {
+        const low = floor(prices) || 0, limit = most(ask[0]);
+        ask.forEach(c => { if (all) done.add(c); else { level.set(c, Math.max(level.get(c) || 0, low)); cap.set(c, ask.length === 1 ? 0 : limit / 3); } });
+      },
+    };
+  }
+  /* A list in order of price, as Cardmarket sends it: what does every further offer cost at least? The order is off by a cent
+     here and there (seen live), so the largest slip is taken off. null = this list is not sorted by price. */
+  function floor(prices) {
+    let top = 0, slip = 0; for (const p of prices) if (isFinite(p)) { slip = Math.max(slip, top - p); top = Math.max(top, p); }
+    return slip > Math.max(0.05, top * 0.1) ? null : Math.max(0, top - slip);
+  }
+  return { ladder, plans, open, floor, hunt };
 })();
 if (typeof module !== 'undefined') module.exports = BEST;

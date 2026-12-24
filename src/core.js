@@ -352,6 +352,16 @@ const CMO = (() => {
     return planFrom(model, needs, new Map([...take].map(([si, m]) => [si, [...m]])), { naive: true });
   }
 
-  return { money, salesNum, cardsForWeight, makeTiers, mergeTiers, shipFor, prepare, cutoff, naiveCart, buildLP, solveMILP, solveDP, planFrom };
+  /* How much of all offers comes from a seller country (two fully recorded markets, December 2026). Cardmarket answers with
+     50 offers at a time, so a big country crowds the small ones out of an answer. together: the countries of a list, the most
+     promising first, that can be asked at once: the first one, and more as long as all of them hold no more than `limit`. */
+  const SHARE = { Germany: 0.27, Italy: 0.22, Spain: 0.16, France: 0.07, Netherlands: 0.05, Greece: 0.04, Portugal: 0.035, Austria: 0.03, Belgium: 0.02, Poland: 0.015, Slovakia: 0.01, 'Czech Republic': 0.01 }, share = name => SHARE[name] || 0.005;
+  function together(list, limit, part = share) {
+    const out = []; let sum = 0;
+    for (const c of list) if (!out.length || sum + part(c) <= limit) { out.push(c); sum += part(c); }
+    return out;
+  }
+
+  return { money, salesNum, cardsForWeight, makeTiers, mergeTiers, shipFor, prepare, cutoff, naiveCart, buildLP, solveMILP, solveDP, planFrom, share, together };
 })();
 if (typeof module !== 'undefined') module.exports = CMO;

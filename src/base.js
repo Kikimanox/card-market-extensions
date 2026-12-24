@@ -64,10 +64,12 @@ const CM = (() => {
     askMine: true, // open offer lists with my languages only, so the first 50 offers are all useful
     ship: true, cards: 1, dests: [], sort: -1, // post under the price: for how many cards, to which countries (none = the account's own); sorted by which country's total (0 = card price, -1 = the first one)
     best: true, // the cheapest way to get that many copies, in gold and on top
+    auto: false, // look for something cheaper on all of Cardmarket by itself, on every card page
     noPost: 'dim', // offers of sellers who do not ship to the first country: 'show', 'dim' or 'hide'
     versions: true, strip: true, near: 1, // name and picture of the version on every offer; all versions on top; mark alt arts that cost at most this much more
     find: true, // the quick search under Cardmarket's search box
     lists: true, // want lists in the new look
+    shop: true, shopAuto: false, shopSkip: [], // on a seller's page: what they have from my want lists; by itself; lists left out there
     wantLang: [1], wantCond: 7, // what a card gets that is added to a want list
     minSales: 0, minCond: 7, // offers of newer sellers, or in worse condition, are hidden (0 and 7 = nothing is)
     wide: true, // the new pages use the width of a big screen

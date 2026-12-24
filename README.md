@@ -24,8 +24,15 @@ link above again, or use *Check for userscript updates* in Tampermonkey's menu.
   dearer, and the list can be sorted by the real total.
 - **The best buy in gold.** Say how many copies you want, and the cheapest way to get them is worked out exactly, post
   included, from one seller or a mix of several. Those offers come first, with the number to take from each. It also shows
-  what fewer packages would cost, whether something further down the list could still be cheaper, and can press the cart
-  buttons for you.
+  what fewer packages would cost, and can press the cart buttons for you.
+- **Find the cheapest.** Cardmarket shows 50 offers at a time and 300 at most, sorted by card price, so a card with cheaper
+  post can hide far down. One click asks the countries that could still beat the best buy, usually one or two more pages,
+  until nothing can beat it any more. It can do that by itself on every card. "+50 offers" and "Load all" are there too.
+
+### On a seller's page
+- **What does this seller have for you?** One button checks all your want lists at once and shows every card you want, with
+  its version, the price next to the usual price, how many you still need for which list, and the total with post. Change the
+  amounts if you like and put them in your cart. Cardmarket's own filter takes one list at a time.
 
 ### Everywhere
 - **Card languages on and off.** What is off is hidden in every list, never bought, and warned about in the cart. The switch

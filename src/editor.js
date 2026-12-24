@@ -32,8 +32,8 @@ const LISTS = (() => {
   /* ---------- what is known about lists that were opened before ---------- */
   let memory = null;
   const recall = async () => (memory = memory || await big.get('lists').catch(() => null) || {});
-  async function remember(id, name, rows) { const m = await recall(); m[id] = { at: Date.now(), name, items: rows.map(r => ({ code: r.code, name: r.name, n: r.n, langs: r.langs, cond: r.cond, products: r.products, pic: r.pic, meta: r.meta })) }; await big.set('lists', m).catch(() => {}); }
-  const forget = async id => { const m = await recall(); delete m[id]; await big.set('lists', m).catch(() => {}); };
+  async function remember(id, name, rows) { const m = await recall(); m[id] = { at: Date.now(), name, items: rows.map(r => ({ code: r.code, name: r.name, n: r.n, langs: r.langs, cond: r.cond, products: r.products, pic: r.pic, meta: r.meta })) }; await big.set('lists', m).catch(() => {}); const t = CM.load('cm:tiles', null); if (t && !t.tiles.some(x => x.id === String(id))) CM.save('cm:tiles', null); }
+  const forget = async id => { const m = await recall(); delete m[id]; CM.save('cm:tiles', null); await big.set('lists', m).catch(() => {}); };
 
   /* ---------- one job at a time, with progress in plain words ---------- */
   let work = null; // { text, i, n }
@@ -127,6 +127,7 @@ const LISTS = (() => {
   function fresh(c, n, products = []) { return { k: `n${++seq}`, want: '', name: c.full, code: c.code, meta: c.meta, n, langs: westOnly(c) ? [1] : [7, 6, 11, 10], cond: S.wantCond, price: 0, products, sets: [], pic: 0, art: '' }; }
   const copyOf = l => l.map(x => Object.assign({}, x, { langs: x.langs.slice(), products: x.products && x.products.slice() }));
   const keyOf = rows => rows.map(r => [r.want, r.n, r.langs.join('.'), r.cond, r.products ? r.products.join('.') : 'some'].join('|')).sort().join(';');
+  const stamp = rows => rows.map(r => [r.want, r.n, r.langs.join('.'), r.cond, (r.sets || []).join('+')].join('|')).sort().join(';'); // the list on Cardmarket a draft belongs to
   const plan = () => CMC.planChanges(E.base, E.items);
   const live = () => E.items.filter(x => x.n > 0);
 
@@ -138,7 +139,7 @@ const LISTS = (() => {
   let saveDraft = null;
   function touched() { // after every change
     clearTimeout(saveDraft);
-    const id = E.id; saveDraft = setTimeout(() => { if (E && E.id === id) (plan().pages ? big.set(`draft:${id}`, { at: Date.now(), of: keyOf(E.base), items: E.items }) : big.del(`draft:${id}`)).catch(() => {}); }, 400);
+    const id = E.id; saveDraft = setTimeout(() => { if (E && E.id === id) (plan().pages ? big.set(`draft:${id}`, { at: Date.now(), of: stamp(E.base), items: E.items }) : big.del(`draft:${id}`)).catch(() => {}); }, 400);
     draw();
   }
   function step() { E.past.push(copyOf(E.items)); if (E.past.length > 60) E.past.shift(); }
@@ -238,7 +239,7 @@ const LISTS = (() => {
       return [x.k, `<div class="cm-card" style="--n:${Math.min(4, x.n)}">${head}<div class="cm-stack" ${p ? `data-peek="${p.id}"` : ''}><img class="cm-pic" src="${esc(CAT.loaded ? pictureOf(x) : x.art)}" alt="${esc(x.name)}" loading="lazy">
         <div class="cm-hov"><button type="button" data-n="${x.k}" data-by="-1" aria-label="One copy less">−</button><button type="button" data-n="${x.k}" data-by="1" aria-label="One copy more">+</button></div>
         <button type="button" class="cm-round" data-item="${x.k}" title="Versions, language, condition" aria-label="Versions, language and condition of ${esc(short(x.name))}">${ICON.art}</button><b class="cm-x">×${x.n}</b></div>
-        <p class="cm-name" title="${esc(x.name)}">${esc(short(x.name))}</p><p><b class="cm-n">${cost ? eur(cost) : ''}</b>${lab ? ` <span class="cm-ver flat" style="--cm-v:${lab.colour}"><b>${esc(lab.kind)}</b></span>` : x.products === null ? ` <span class="cm-ver flat" title="${esc(x.sets.join(', '))}"><b>some versions</b></span>` : ''}${plainLang ? '' : ` ${x.langs.length ? x.langs.slice(0, 4).map(l => CM.flag(l)).join('') : '<small>any language</small>'}`}${x.cond < 7 ? ` <small class="cm-cond">${CSHORT[x.cond]}+</small>` : ''}</p>
+        <p class="cm-name" title="${esc(x.name)}">${esc(short(x.name))}</p><p><b class="cm-n">${cost ? eur(cost) : ''}</b>${lab ? ` <span class="cm-ver flat" style="--cm-v:${lab.colour}" title="${esc(x.products.map(id => CAT.product(id)).filter(Boolean).map(q => { const l = CAT.label(q); return `${l.kind} (${l.set}${l.v ? ` ${l.v}` : ''})`; }).join(', '))}"><b>${esc(lab.kind)}${x.products.length > 1 ? ` +${x.products.length - 1}` : ''}</b></span>` : x.products === null ? ` <span class="cm-ver flat" title="${esc(x.sets.join(', '))}"><b>some versions</b></span>` : ''}${plainLang ? '' : ` ${x.langs.length ? x.langs.slice(0, 4).map(l => CM.flag(l)).join('') : '<small>any language</small>'}`}${x.cond < 7 ? ` <small class="cm-cond">${CSHORT[x.cond]}+</small>` : ''}</p>
         ${change ? `<em class="cm-chg">${change}</em>` : ''}${near ? `<button type="button" class="cm-near" data-item="${x.k}" title="Click to choose it">${esc(near[0].kind)} ${near[1] > 0.004 ? `+${eur(near[1])}` : 'same price'}</button>` : ''}</div>`];
     }).concat(gone.map(b => [`gone${b.want}`, `<div class="cm-card gone"><div class="cm-stack"><img class="cm-pic" src="${esc(CAT.loaded ? pictureOf(b) : b.art)}" alt="" loading="lazy"></div><p class="cm-name">${esc(short(b.name))}</p><p>removed</p><button type="button" class="cm-near" data-back="${b.want}">Put back ×${b.n}</button></div>`]), items.length || gone.length ? [] : [['none', '<div class="cm-none"><b>This list is empty.</b><span>Click a card on the left to put it here, or import a deck list.</span></div>']]));
   }
@@ -383,10 +384,10 @@ const LISTS = (() => {
     });
     draw();
     recall(); remember(E.id, E.name, E.base);
-    CAT.ready().then(() => { E.base.concat(E.items).forEach(x => { const c = cardOf(x); if (c) x.meta = c.meta; }); seek(); draw(); return CAT.details().catch(() => { noDetails = true; draw(); }); }, e => { error = e.message; draw(); });
+    CAT.ready().then(() => { CMC.resolve(E.base); CMC.resolve(E.items); E.base.concat(E.items).forEach(x => { const c = cardOf(x); if (c) x.meta = c.meta; }); seek(); draw(); return CAT.details().catch(() => { noDetails = true; draw(); }); }, e => { error = e.message; draw(); });
     big.get(`draft:${E.id}`).then(d => {
       if (!d || E.past.length || plan().pages) return;
-      if (d.of === keyOf(E.base)) { E.items = copyOf(d.items); note = 'Your changes from last time are back. They are not on Cardmarket yet.'; draw(); } else big.del(`draft:${E.id}`);
+      if (d.of === stamp(E.base)) { E.items = copyOf(d.items); note = 'Your changes from last time are back. They are not on Cardmarket yet.'; draw(); } else big.del(`draft:${E.id}`);
     }).catch(() => {});
   }
   document.addEventListener('keydown', e => {

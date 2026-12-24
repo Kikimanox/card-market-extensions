@@ -10,12 +10,12 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent
 OUT = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT
-VERSION = "4.1.1"
+VERSION = "4.2.0"
 NAME = "cardmarket-optimizer-v2.user.js"
 REPO = "https://github.com/Kikimanox/card-market-extensions"
 UPDATE = f"https://raw.githubusercontent.com/Kikimanox/card-market-extensions/main/{NAME}"
 # the order matters: every part only uses the ones above it while it loads
-PARTS = ["core.js", "base.js", "catalog.js", "post.js", "collect.js", "search.js", "STYLES", "best.js", "offers.js", "pages.js", "find.js", "editor.js", "app.js"]
+PARTS = ["core.js", "base.js", "catalog.js", "post.js", "collect.js", "search.js", "STYLES", "best.js", "offers.js", "pages.js", "find.js", "editor.js", "shop.js", "app.js"]
 HEAD = {
     "name": "Cardmarket Optimizer v2",
     "namespace": "kiki.cardmarket.optimizer",  # with the name this is the script's identity: change it and updates stop

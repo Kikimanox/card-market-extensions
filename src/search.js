@@ -3,13 +3,16 @@
    v2 read every offer of every card (200 to 700 pages) and solved once at the end. Almost all of that was
    wasted: pricey cards are always bought near the top of their list, and cheap commons are bought from whoever
    already sends a package. So this search works the other way round:
-   1. one page per card (the 50 cheapest offers from countries where one letter carries many cards), plus the
-      other countries for pricey cards: enough for a first cart;
+   1. one page per card: the 50 cheapest offers from countries where one letter carries many cards, but without Spain,
+      whose many offers would hide the small countries (a seller in Croatia or Luxembourg with half the deck is worth more
+      than ten cents less per card). For pricey cards also the countries with cheap post for a few cards. Enough for a
+      first cart;
    2. open the shops in that cart with the wants list filter: one page shows every deck card they have;
-   3. solve again, then spend each next page where it can save the most: another shop, or 50 more offers of one
-      card. The solver's marginal prices say what one more copy of each card is worth right now.
+   3. solve again, then spend each next page where it can save the most: another shop, or one card in just those
+      countries that could still win with it. The solver's marginal prices say what one more copy is worth right now.
    The best cart so far is always ready, so it can be stopped at any time.
-   On a fully read market (6,118 offers) this lands within about 0.3 % of the proven best cart in 60 pages.
+   On fully read markets (40 decks) the cart is about 1.5 % over the proven best one after 30 pages, 1 % after 40 and
+   0.2 % after 60. Before the countries were asked apart it took 45 to 50 pages for the first 1.5 %.
 
    Pure logic, no page access: src/collect.js does the reading, test/search_sim.js replays real markets. */
 const CMS = (() => {
@@ -51,14 +54,17 @@ const CMS = (() => {
     const needs = cards.map(c => c.need);
     const at = new Map(cards.map((c, i) => [c.key, i]));
     const groups = countryGroups(tiers, o.names);
-    const groupOf = new Map([...groups.bundle.map(n => [n, 'bundle']), ...groups.quick.map(n => [n, 'quick'])]);
     const banned = new Set(rules.excludeSellers), tracked = new Set(rules.tracked || []); // tracked: the buyer's own marks
     const S = { best: null, model: null, trail: [], pages: 0, lastGain: 0, stopped: false, solves: 0, reason: '' };
 
     // a list is only the same list with the same card, filters and countries (other rules or another address change them)
     const hash = names => names.join().split('').reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7).toString(36);
-    const scope = { bundle: hash(groups.bundle), quick: hash(groups.quick) };
-    const listKey = (c, g) => `${c.key}|${c.filter || ''}|${g}|${scope[g]}`;
+    const listKey = (c, names) => `${c.key}|${c.filter || ''}|${hash(names.slice().sort())}`;
+    // by card and country: every offer that was not seen yet costs at least this much (Infinity = all of them were seen)
+    const cuts = new Map(), cutKey = (c, name) => `${c.key}|${c.filter || ''}|${name}`, low = new Map(); // low: the cheapest offer of a card, for countries nobody asked yet
+    const learn = (c, L) => (L.names || []).forEach(n => cuts.set(cutKey(c, n), Math.max(cuts.get(cutKey(c, n)) || 0, L.cut)));
+    const cutFor = (c, country) => { const x = cuts.get(cutKey(c, country)); return x !== undefined ? x : low.get(c.key) || 0.02; };
+    const lowest = () => { for (const x of store.offers.values()) if (at.has(x.key) && !(low.get(x.key) <= x.price)) low.set(x.key, x.price); };
     const shopKey = (seller, list) => `${seller}|${list}`;
     const ok = x => !x.cannotBuy && !(x.customs && rules.excludeCustoms) && tiers[x.country] && !banned.has(x.seller) && CMO.salesNum(x.sales) >= rules.minSales;
     const allowed = x => at.has(x.key) && ok(x) && (!o.accept || o.accept(x, cards[at.get(x.key)]));
@@ -78,17 +84,17 @@ const CMS = (() => {
       ['trackedOnly', 'cannotBuy', 'customs'].forEach(k => { if (row[k]) s[k] = true; });
       store.sellers.set(row.seller, s);
     }
-    async function readList(card, group) {
-      const key = listKey(card, group), L = store.lists.get(key) || { read: 0, cut: 0, done: false };
-      on({ type: 'step', what: 'list', card, deeper: L.read > 0 });
-      const res = await io.list(card, groups[group], L.read);
+    async function readList(card, names, first) {
+      const key = listKey(card, names), L = store.lists.get(key) || { read: 0, cut: 0, done: false, names };
+      on({ type: 'step', what: 'list', card, names, deeper: !first });
+      const res = await io.list(card, names, L.read);
       S.pages += res.cost || 1;
       res.rows.forEach(r => keepRow(Object.assign(r, { key: card.key })));
       // read, last: how far the page itself goes (rows left out, like French ones, still count)
       const read = res.read !== undefined ? res.read : L.read + res.rows.length;
       L.done = !res.more || read <= L.read; L.read = read; L.at = Date.now();
       L.cut = L.done ? Infinity : res.last !== undefined ? res.last : res.rows[res.rows.length - 1].price;
-      store.lists.set(key, L);
+      store.lists.set(key, L); learn(card, L);
     }
     async function readShop(name, list) {
       const key = shopKey(name, list), H = store.shops.get(key) || { page: 0, cut: 0, done: false, ids: [] };
@@ -107,13 +113,6 @@ const CMS = (() => {
       // (offers in the buyer's own cart are hidden too, those stay)
       if (H.done) { const have = new Set(H.ids); for (const [id, x] of store.offers) if (x.seller === name && at.has(x.key) && cards[at.get(x.key)].list === list && !have.has(id) && !(rules.keep && rules.keep.has(id))) store.offers.delete(id); }
       store.shops.set(key, H);
-    }
-    // the price above which offers of a card from a country are still unseen (Infinity = all seen)
-    function cutFor(card, country) {
-      const g = groupOf.get(country), L = store.lists.get(listKey(card, g));
-      if (L) return L.cut;
-      const other = store.lists.get(listKey(card, g === 'bundle' ? 'quick' : 'bundle'));
-      return other && isFinite(other.low) ? other.low : 0.02;
     }
 
     /* ---------- solving ---------- */
@@ -194,18 +193,19 @@ const CMS = (() => {
           out.push({ kind: 'shop', name, list, score: pack(units, tiersOf(seller)) });
         }
       }
-      // unseen sellers: if one with every card at the cut prices would help, the lists that matter most go deeper
-      const deeper = new Map();
-      for (const country of groupOf.keys()) {
-        const cuts = cards.map(c => cutFor(c, country)), units = [];
-        cuts.forEach((cut, i) => { const g = lam[i] - cut; if (cut !== Infinity && g > 0) for (let q = 0; q < needs[i]; q++) units.push([g, cut]); });
-        if (pack(units, tiers[country].all) <= 0) continue;
-        cuts.forEach((cut, i) => {
-          const g = (lam[i] - cut) * needs[i], k = i + '|' + groupOf.get(country);
-          if (cut !== Infinity && g > (deeper.get(k) || 0)) deeper.set(k, g);
-        });
-      }
-      for (const [k, g] of deeper) { const [i, group] = k.split('|'); out.push({ kind: 'list', card: cards[+i], group, score: g * 0.6 - 0.3 }); }
+      // unseen sellers: a country can still win when one there with every card at the cut prices would help. Each of these
+      // pages asks for one card, in the countries where it could save most, together a tenth of all offers at most, so the
+      // 50 answers reach far up in price
+      const could = o.names.map(country => {
+        const cut = cards.map(c => cutFor(c, country)), units = [];
+        cut.forEach((p, i) => { const g = lam[i] - p; if (p !== Infinity && g > 0) for (let q = 0; q < needs[i]; q++) units.push([g, p]); });
+        return { country, cut, worth: pack(units, tiers[country].all) };
+      }).filter(x => x.worth > 0);
+      cards.forEach((card, i) => {
+        const l = could.map(x => ({ n: x.country, g: Math.min((lam[i] - x.cut[i]) * needs[i], x.worth) })).filter(x => x.g > 0.004).sort((a, b) => b.g - a.g); if (!l.length) return;
+        const names = CMO.together(l.map(x => x.n), 0.1), L = store.lists.get(listKey(card, names));
+        if (!L || !L.done) out.push({ kind: 'list', card, names, score: l[0].g * 0.8 - 0.3 });
+      });
       return out.sort((a, b) => b.score - a.score);
     }
 
@@ -214,19 +214,19 @@ const CMS = (() => {
       const p = [...store.offers.values()].filter(x => x.key === card.key && allowed(x)).map(x => x.price).sort((a, b) => a - b);
       return p.length >= 10 && p[9] < 0.3;
     };
-    const lowest = () => { for (const c of cards) for (const g of ['bundle', 'quick']) { const L = store.lists.get(listKey(c, g)); if (L && L.low === undefined) { let low = Infinity; for (const x of store.offers.values()) if (x.key === c.key && x.price < low) low = x.price; L.low = low; } } };
     const over = limit => S.stopped || S.pages >= limit;
 
     /* limit: pages to open at most. patience: pages without a better cart before it settles. */
     async function run({ limit = 60, patience = 22 } = {}) {
-      const first = groups.bundle.length ? 'bundle' : 'quick', second = first === 'bundle' ? 'quick' : null;
+      const small = groups.bundle.filter(n => CMO.share(n) <= 0.1), first = small.length ? small : groups.bundle.length ? groups.bundle : groups.quick, second = first === groups.quick ? [] : groups.quick;
       S.reason = '';
-      for (const c of cards) { if (over(limit)) break; if (!store.lists.has(listKey(c, first))) await readList(c, first); }
+      for (const c of cards) for (const L of store.lists.values()) if (L.names && store.lists.get(listKey(c, L.names)) === L) learn(c, L); // read by an earlier search
+      for (const c of cards) { if (over(limit)) break; if (!store.lists.has(listKey(c, first))) await readList(c, first, true); }
       lowest();
-      if (!over(limit) && second && groups.quick.length) {
+      if (!over(limit) && second.length) {
         const pricey = cards.filter(c => !cheap(c) && !store.lists.has(listKey(c, second)));
         if (pricey.length) { const f = await solve(); report(f.model, f.r); }
-        for (const c of pricey) { if (over(limit)) break; await readList(c, second); }
+        for (const c of pricey) { if (over(limit)) break; await readList(c, second, true); }
         lowest();
       }
       for (;;) {
@@ -234,14 +234,13 @@ const CMS = (() => {
         report(model, r);
         if (S.stopped) { S.reason = 'stopped'; break; }
         if (S.pages >= limit) { S.reason = 'limit'; break; }
-        // shops already in the cart first: their package is paid for, so anything else they have rides along free
-        // (big lists: the cart still changes a lot in between, there they compete by score like all others)
-        const open = [];
-        for (const p of S.best.shipments) for (const list of new Set(p.items.map(i => i.card.list))) { const H = store.shops.get(shopKey(p.seller, list)); if (!H) open.push([p.seller, list]); }
-        if (open.length && !S.heavy) { for (const [s, l] of open) { if (over(limit)) break; await readShop(s, l); } continue; }
-        const next = candidates(model.lam || await marginals(model));
+        // shops already in the cart first, the most promising ones: their package is paid for, so anything else they have
+        // rides along free
+        lowest();
+        const next = candidates(model.lam || await marginals(model)), paid = new Set(S.best.shipments.map(p => p.seller)), open = next.filter(c => c.kind === 'shop' && paid.has(c.name) && !store.shops.has(shopKey(c.name, c.list)));
+        if (open.length) { for (const c of open.slice(0, S.heavy ? 2 : 3)) { if (over(limit)) break; await readShop(c.name, c.list); } continue; }
         if (!next.length || next[0].score < -1.6 || (S.pages - S.lastGain >= patience && next[0].score < 0.4)) { S.reason = 'settled'; break; }
-        for (const c of next.slice(0, 2)) { if (over(limit)) break; if (c.kind === 'shop') await readShop(c.name, c.list); else await readList(c.card, c.group); }
+        for (const c of next.slice(0, 2)) { if (over(limit)) break; if (c.kind === 'shop') await readShop(c.name, c.list); else await readList(c.card, c.names); }
       }
       if (S.heavy) { on({ type: 'step', what: 'last' }); const f = await solve({ exact: true }); report(f.model, f.r); }
       return S;

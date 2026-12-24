@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket Optimizer v2
 // @namespace    kiki.cardmarket.optimizer
-// @version      4.1.1
+// @version      4.2.0
 // @description  One Piece cards on Cardmarket: cheapest cart for a want list, real version and post on every offer, best buy for several copies, card languages on and off, want lists as a deck builder.
 // @homepageURL  https://github.com/Kikimanox/card-market-extensions
 // @supportURL   https://github.com/Kikimanox/card-market-extensions/issues
@@ -379,7 +379,17 @@ const CMO = (() => {
     return planFrom(model, needs, new Map([...take].map(([si, m]) => [si, [...m]])), { naive: true });
   }
 
-  return { money, salesNum, cardsForWeight, makeTiers, mergeTiers, shipFor, prepare, cutoff, naiveCart, buildLP, solveMILP, solveDP, planFrom };
+  /* How much of all offers comes from a seller country (two fully recorded markets, December 2026). Cardmarket answers with
+     50 offers at a time, so a big country crowds the small ones out of an answer. together: the countries of a list, the most
+     promising first, that can be asked at once: the first one, and more as long as all of them hold no more than `limit`. */
+  const SHARE = { Germany: 0.27, Italy: 0.22, Spain: 0.16, France: 0.07, Netherlands: 0.05, Greece: 0.04, Portugal: 0.035, Austria: 0.03, Belgium: 0.02, Poland: 0.015, Slovakia: 0.01, 'Czech Republic': 0.01 }, share = name => SHARE[name] || 0.005;
+  function together(list, limit, part = share) {
+    const out = []; let sum = 0;
+    for (const c of list) if (!out.length || sum + part(c) <= limit) { out.push(c); sum += part(c); }
+    return out;
+  }
+
+  return { money, salesNum, cardsForWeight, makeTiers, mergeTiers, shipFor, prepare, cutoff, naiveCart, buildLP, solveMILP, solveDP, planFrom, share, together };
 })();
 /* Shared ground of all parts: the settings (kept for good, changes reach every open tab at once), storage and small
    tools. This part runs before the page is drawn. */
@@ -447,10 +457,12 @@ const CM = (() => {
     askMine: true, // open offer lists with my languages only, so the first 50 offers are all useful
     ship: true, cards: 1, dests: [], sort: -1, // post under the price: for how many cards, to which countries (none = the account's own); sorted by which country's total (0 = card price, -1 = the first one)
     best: true, // the cheapest way to get that many copies, in gold and on top
+    auto: false, // look for something cheaper on all of Cardmarket by itself, on every card page
     noPost: 'dim', // offers of sellers who do not ship to the first country: 'show', 'dim' or 'hide'
     versions: true, strip: true, near: 1, // name and picture of the version on every offer; all versions on top; mark alt arts that cost at most this much more
     find: true, // the quick search under Cardmarket's search box
     lists: true, // want lists in the new look
+    shop: true, shopAuto: false, shopSkip: [], // on a seller's page: what they have from my want lists; by itself; lists left out there
     wantLang: [1], wantCond: 7, // what a card gets that is added to a want list
     minSales: 0, minCond: 7, // offers of newer sellers, or in worse condition, are hidden (0 and 7 = nothing is)
     wide: true, // the new pages use the width of a big screen
@@ -714,6 +726,11 @@ const CAT = (() => {
     const l = cards.filter(c => c.code === code).flatMap(c => c.products).filter(p => isAsia(p) === asia && p.v === v), same = l.filter(p => { const s = sets.get(p.set); return slug(s.name) === bare || s.main === bare; });
     return same.length === 1 ? same[0] : l.length === 1 ? l[0] : null;
   }
+  // the versions a want list row names, "Paramount War Version 2" -> its product; null when one of them is not recognised
+  function picked(c, titles) {
+    const out = titles.map(t => { const [, name, v] = t.match(/^(.*?)(?:\s+Versi[oó]ne?\s+(\d+))?$/i), asia = ASIA.test(name), bare = letters(name.replace(/\s*\([^)]*\)\s*$/, '')); return c.products.filter(p => { const s = sets.get(p.set); return s && !!s.asia === asia && letters(s.name) === bare && (!v || p.v === +v); }); });
+    return out.length && out.every(l => l.length === 1) ? [...new Set(out.map(l => l[0].id))] : null;
+  }
   // search: every word has to be somewhere in name, code, type; the best places first
   function search(text, filter, limit = 1e9) {
     const q = text.toLowerCase().replace(/([a-z]{1,4}\d{0,2})-(\d{2,3})/g, '$1$2').split(/[^a-z0-9]+/).filter(Boolean), whole = q.join(' '), out = [];
@@ -742,7 +759,7 @@ const CAT = (() => {
     return { cards: [...got].map(([card, n]) => ({ card, n })), odd };
   }
   const api = { ready, renew, parse, search, learn, price, isAsia, seen, versions, face, cheapest, picture, english, link, slug, label, KINDS, COLOURS, ATTRS, KEYWORDS, RARE, CODE,
-    card: x => byCode.get(x) || byMeta.get(+x), byMeta: id => byMeta.get(+id), fromLink, product: id => products.get(+id), set: id => sets.get(+id), onRenew: f => renewed.push(f),
+    card: x => byCode.get(x) || byMeta.get(+x), byMeta: id => byMeta.get(+id), fromLink, picked, product: id => products.get(+id), set: id => sets.get(+id), onRenew: f => renewed.push(f),
     details, get detailed() { return detailed; }, get cards() { return cards; }, get sets() { return sets; }, get at() { return at; }, get loaded() { return cards.length > 0; } };
 
   // the other file type for a picture that is not there, then a plain card back
@@ -860,7 +877,7 @@ const CMC = (() => {
      a minute. Much faster reading gets an account logged out, and hours of steady reading bring up Cloudflare's "Verify
      you are human". That check is never clicked or worked around here: the page links to it and waits. */
   const PACE = { burst: 5, refill: 15000, quick: [1300, 700], calm: [1800, 1400], restEvery: 80, rest: 45000, answer: 15000 };
-  // so at most 200 pages an hour (a search needs about 60 to 90, two decks up to 160); filling the cart may use 60 more
+  // so at most 200 pages an hour (a search needs about 60 to 70, two decks up to 130); filling the cart may use 60 more
   const HOUR = 3600e3, HOURLY = 200, CART_EXTRA = 60;
   let opened = []; // when pages were opened in the last hour; the page saves it between visits
   const recent = () => { const cut = Date.now() - HOUR; opened = opened.filter(t => t > cut); return opened.length; };
@@ -1008,12 +1025,19 @@ const CMC = (() => {
   /* Everything a seller has from one wants list: their shop with Cardmarket's own wants filter, cheapest first,
      20 offers per page. */
   const shopUrl = (seller, listId, page = 1, base = EN) => `${base}/Users/${encodeURIComponent(seller)}/Offers/Singles?sortBy=price_asc&idWantslist=${listId}${page > 1 ? `&site=${page}` : ''}`;
-  function shopRows(d, cards) {
+  function shopRows(d, cards) { // cards: the ones of the wants list, null = whatever the page shows
+    if (!cards) return [...d.querySelectorAll('.article-row')].map(offerOf).filter(x => x && good(x));
     const byPath = new Map(cards.filter(c => c.mode === 'product').map(c => [path(c.url), c])), byCode = new Map(cards.filter(c => c.mode === 'any').map(c => [c.code, c]));
     return [...d.querySelectorAll('.article-row')].map(r => {
       const a = r.querySelector('a[href*="/Products/"]'), card = a && (byPath.get(path(a.getAttribute('href'))) || byCode.get(codeOf(a.textContent)));
       return card ? Object.assign(basics(r, tipsOf(r)), { key: card.key }) : null;
     }).filter(x => x && good(x));
+  }
+  // an offer in a shop as it stands on the page, with its card
+  const offerOf = r => { const a = r.querySelector('a[href*="/Products/"]'); return a ? Object.assign(basics(r, tipsOf(r)), { name: a.textContent.trim().replace(/\s+/g, ' '), code: codeOf(a.textContent), path: path(a.getAttribute('href')) }) : null; };
+  async function shopPage(seller, listId, page) {
+    const d = await getDoc(shopUrl(seller, listId, page));
+    return { rows: [...d.querySelectorAll('.article-row')].map(offerOf).filter(x => x && good(x)), more: pagesOf(d) > page };
   }
   const pagesOf = d => +((d.body.textContent.match(/Page\s+\d+\s+of\s+(\d+)/) || [])[1] || 1);
   async function shop(seller, listId, page, cards) {
@@ -1042,9 +1066,14 @@ const CMC = (() => {
     const here = fromThisPage ? wantsTiles(document) : [];
     return here.length ? here : wantsTiles(await getDoc(`${EN}/Wants`));
   }
+  // several chosen versions: the row names them, the catalog knows their numbers (once it is loaded)
+  function resolve(rows) {
+    if (CAT.loaded) for (const r of rows) if (r.products === null && r.sets.length) { const c = CAT.card(r.code) || CAT.byMeta((CAT.product(r.pic) || {}).meta); r.products = c ? CAT.picked(c, r.sets) : null; }
+    return rows;
+  }
   // every row of a list page as it is on Cardmarket
   function wantsRows(d) {
-    return [...d.querySelectorAll('main table tbody tr')].map(tr => {
+    return resolve([...d.querySelectorAll('main table tbody tr')].map(tr => {
       const a = tr.querySelector('td.name a, a[href*="/Products/"], a[href*="/Cards/"]'), amount = tr.querySelector('td.amount');
       if (!a || !amount) return null;
       const p = path(a.getAttribute('href')), name = a.textContent.trim().replace(/\s+/g, ' '), langBox = tr.querySelector('td.languages'), set = tr.querySelector('td.expansion');
@@ -1054,10 +1083,10 @@ const CMC = (() => {
         want: tr.querySelector('input[name="checkWantsRow[]"]')?.dataset.idWant || '', path: p, name, code: codeOf(name), n: parseInt(amount.textContent, 10) || 1,
         langs: [...new Set((langBox ? tipsOf(langBox) : []).map(t => LANGS[t]).filter(Boolean))], cond: CONDS[(tr.querySelector('td.condition .badge') || tr.querySelector('td.condition'))?.textContent.replace(/[^A-Z]/g, '').slice(0, 2)] || 7,
         // chosen versions: [] = any, null = some, but the page does not say which
-        products: any ? [] : one && pic ? [pic] : null, sets: any || !set ? [] : [...set.querySelectorAll('a,span[title],span[data-bs-original-title]')].map(e => tip(e) || e.textContent.trim()).filter(Boolean),
+        products: any ? [] : one && pic ? [pic] : null, sets: any || !set ? [] : [...(set.querySelector('.expansion-symbol') ? set.querySelectorAll('.expansion-symbol') : set.querySelectorAll('a,span[title],span[data-bs-original-title]'))].map(e => tip(e) || e.textContent.trim()).filter(Boolean),
         price: CMO.money((tr.querySelector('td.buyPrice') || { textContent: '' }).textContent) || 0, art: art.startsWith('//') ? 'https:' + art : art, pic,
       };
-    }).filter(Boolean);
+    }).filter(Boolean));
   }
   // the same for the optimizer: rows of the same card with the same wishes together
   function wantsCards(d, listId) {
@@ -1065,11 +1094,11 @@ const CMC = (() => {
     for (const w of rows) {
       const key = keyOf(listId, w);
       if (out.has(key)) { out.get(key).need += w.n; continue; }
-      out.set(key, { key, list: String(listId), name: w.name, code: w.code, url: `${HERE}/${w.path}`, art: w.art, mode: /^Cards\//.test(w.path) ? 'any' : 'product', need: w.n, langs: w.langs, minCond: w.cond });
+      out.set(key, { key, list: String(listId), name: w.name, code: w.code, url: `${HERE}/${w.path}`, art: w.art, mode: /^Cards\//.test(w.path) ? 'any' : 'product', need: w.n, langs: w.langs, minCond: w.cond, products: w.products && w.products.length ? w.products : [] });
     }
     return Object.assign([...out.values()], { rows });
   }
-  const keyOf = (listId, w) => [listId, w.path, w.langs.join('.'), Object.keys(CONDS).find(k => CONDS[k] === w.cond)].join('|');
+  const keyOf = (listId, w) => [listId, w.path, w.langs.join('.'), Object.keys(CONDS).find(k => CONDS[k] === w.cond), ...(w.sets.length > 1 ? [w.sets.join('+')] : [])].join('|');
   async function wantsList(id) { return wantsCards(await getDoc(`${EN}/Wants/${id}`), id); }
 
   /* ---------- changing want lists ----------
@@ -1169,7 +1198,7 @@ const CMC = (() => {
   }
 
   const same = (a, b) => a.length === b.length && a.every(x => b.includes(x));
-  const rowKey = w => [w.want, w.n, w.langs.slice().sort().join('.'), w.cond, w.price, w.products ? w.products.join('.') : 'some'].join('|');
+  const rowKey = w => [w.want, w.n, w.langs.slice().sort().join('.'), w.cond, w.price, (w.sets || []).join('+')].join('|');
   /* What has to happen to get from before to after. Items: { want, name, code, meta, n, langs, cond, price, products };
      without want = new, missing or n = 0 = to be removed. */
   function planChanges(before, after) {
@@ -1322,6 +1351,13 @@ const CMC = (() => {
     const seen = new Map(), once = rows.filter(r => { const k = [r.seller, r.text, r.n, ...r.ids].join('|'), n = seen.get(k) || 0; seen.set(k, n + 1); return n % 2 === 0; });
     return copies(once) === count ? once : null;
   }
+  // everything in the cart: [{ n, seller, price, code }], null = the page could not be read
+  async function cartList() { const rows = cartRows(await getDoc(`${EN}/ShoppingCart`)); return rows && rows.map(r => ({ n: r.n, seller: r.seller, price: r.price, code: codeOf(r.text) })); }
+  // the cart was filled in a hidden frame, so the total in this page's own header is updated by hand
+  function showTotal(x) {
+    const link = document.querySelector('header a[href*="ShoppingCart"]'), w = link && document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+    for (let n; w && (n = w.nextNode());) if (/\d,\d{2}/.test(n.data)) { n.data = n.data.replace(/\d[\d.]*,\d{2}/, x.toFixed(2).replace('.', ',')); return; }
+  }
   // how many copies of some offers are in the cart: [{ id, want, seller, price, code, name }] -> Map id -> copies
   async function inCart(offers) {
     const d = await getDoc(`${EN}/ShoppingCart`), rows = cartRows(d), out = new Map();
@@ -1409,7 +1445,7 @@ const CMC = (() => {
     return out;
   }
 
-  return { EN, HERE, CONDS, LANGS, NON_EU, off, keyOf, sameCard, wantsRows, newList, addLines, planChanges, applyChanges, copyList, renameList, deleteList, plainName, begin, stop, seconds, sleep, list, dropFrame, shop, shopUrl, lists, wantsList, addPackage, inCart, cartTotal, cartCount, codeOf,
+  return { EN, HERE, CONDS, LANGS, NON_EU, off, keyOf, sameCard, resolve, wantsRows, newList, addLines, planChanges, applyChanges, copyList, renameList, deleteList, plainName, begin, stop, seconds, sleep, page: getDoc, pagesOf, list, dropFrame, shop, shopPage, offerOf, cartList, showTotal, shopUrl, lists, wantsList, addPackage, inCart, cartTotal, cartCount, codeOf,
     left: () => Math.max(0, HOURLY - recent()), freeAgain, history: { get: () => (recent(), opened), set: a => { opened = Array.isArray(a) ? a.slice() : []; } },
     get dest() { return dest; }, get pages() { return run; },
     _test: { PACE, cartCount, cartRows, listRows, shopRows, wantsTiles, wantsCards, listUrl, set(o) { Object.assign(PACE, o); tokens = PACE.burst; } } };
@@ -1419,13 +1455,16 @@ const CMC = (() => {
    v2 read every offer of every card (200 to 700 pages) and solved once at the end. Almost all of that was
    wasted: pricey cards are always bought near the top of their list, and cheap commons are bought from whoever
    already sends a package. So this search works the other way round:
-   1. one page per card (the 50 cheapest offers from countries where one letter carries many cards), plus the
-      other countries for pricey cards: enough for a first cart;
+   1. one page per card: the 50 cheapest offers from countries where one letter carries many cards, but without Spain,
+      whose many offers would hide the small countries (a seller in Croatia or Luxembourg with half the deck is worth more
+      than ten cents less per card). For pricey cards also the countries with cheap post for a few cards. Enough for a
+      first cart;
    2. open the shops in that cart with the wants list filter: one page shows every deck card they have;
-   3. solve again, then spend each next page where it can save the most: another shop, or 50 more offers of one
-      card. The solver's marginal prices say what one more copy of each card is worth right now.
+   3. solve again, then spend each next page where it can save the most: another shop, or one card in just those
+      countries that could still win with it. The solver's marginal prices say what one more copy is worth right now.
    The best cart so far is always ready, so it can be stopped at any time.
-   On a fully read market (6,118 offers) this lands within about 0.3 % of the proven best cart in 60 pages.
+   On fully read markets (40 decks) the cart is about 1.5 % over the proven best one after 30 pages, 1 % after 40 and
+   0.2 % after 60. Before the countries were asked apart it took 45 to 50 pages for the first 1.5 %.
 
    Pure logic, no page access: src/collect.js does the reading, test/search_sim.js replays real markets. */
 const CMS = (() => {
@@ -1467,14 +1506,17 @@ const CMS = (() => {
     const needs = cards.map(c => c.need);
     const at = new Map(cards.map((c, i) => [c.key, i]));
     const groups = countryGroups(tiers, o.names);
-    const groupOf = new Map([...groups.bundle.map(n => [n, 'bundle']), ...groups.quick.map(n => [n, 'quick'])]);
     const banned = new Set(rules.excludeSellers), tracked = new Set(rules.tracked || []); // tracked: the buyer's own marks
     const S = { best: null, model: null, trail: [], pages: 0, lastGain: 0, stopped: false, solves: 0, reason: '' };
 
     // a list is only the same list with the same card, filters and countries (other rules or another address change them)
     const hash = names => names.join().split('').reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7).toString(36);
-    const scope = { bundle: hash(groups.bundle), quick: hash(groups.quick) };
-    const listKey = (c, g) => `${c.key}|${c.filter || ''}|${g}|${scope[g]}`;
+    const listKey = (c, names) => `${c.key}|${c.filter || ''}|${hash(names.slice().sort())}`;
+    // by card and country: every offer that was not seen yet costs at least this much (Infinity = all of them were seen)
+    const cuts = new Map(), cutKey = (c, name) => `${c.key}|${c.filter || ''}|${name}`, low = new Map(); // low: the cheapest offer of a card, for countries nobody asked yet
+    const learn = (c, L) => (L.names || []).forEach(n => cuts.set(cutKey(c, n), Math.max(cuts.get(cutKey(c, n)) || 0, L.cut)));
+    const cutFor = (c, country) => { const x = cuts.get(cutKey(c, country)); return x !== undefined ? x : low.get(c.key) || 0.02; };
+    const lowest = () => { for (const x of store.offers.values()) if (at.has(x.key) && !(low.get(x.key) <= x.price)) low.set(x.key, x.price); };
     const shopKey = (seller, list) => `${seller}|${list}`;
     const ok = x => !x.cannotBuy && !(x.customs && rules.excludeCustoms) && tiers[x.country] && !banned.has(x.seller) && CMO.salesNum(x.sales) >= rules.minSales;
     const allowed = x => at.has(x.key) && ok(x) && (!o.accept || o.accept(x, cards[at.get(x.key)]));
@@ -1494,17 +1536,17 @@ const CMS = (() => {
       ['trackedOnly', 'cannotBuy', 'customs'].forEach(k => { if (row[k]) s[k] = true; });
       store.sellers.set(row.seller, s);
     }
-    async function readList(card, group) {
-      const key = listKey(card, group), L = store.lists.get(key) || { read: 0, cut: 0, done: false };
-      on({ type: 'step', what: 'list', card, deeper: L.read > 0 });
-      const res = await io.list(card, groups[group], L.read);
+    async function readList(card, names, first) {
+      const key = listKey(card, names), L = store.lists.get(key) || { read: 0, cut: 0, done: false, names };
+      on({ type: 'step', what: 'list', card, names, deeper: !first });
+      const res = await io.list(card, names, L.read);
       S.pages += res.cost || 1;
       res.rows.forEach(r => keepRow(Object.assign(r, { key: card.key })));
       // read, last: how far the page itself goes (rows left out, like French ones, still count)
       const read = res.read !== undefined ? res.read : L.read + res.rows.length;
       L.done = !res.more || read <= L.read; L.read = read; L.at = Date.now();
       L.cut = L.done ? Infinity : res.last !== undefined ? res.last : res.rows[res.rows.length - 1].price;
-      store.lists.set(key, L);
+      store.lists.set(key, L); learn(card, L);
     }
     async function readShop(name, list) {
       const key = shopKey(name, list), H = store.shops.get(key) || { page: 0, cut: 0, done: false, ids: [] };
@@ -1523,13 +1565,6 @@ const CMS = (() => {
       // (offers in the buyer's own cart are hidden too, those stay)
       if (H.done) { const have = new Set(H.ids); for (const [id, x] of store.offers) if (x.seller === name && at.has(x.key) && cards[at.get(x.key)].list === list && !have.has(id) && !(rules.keep && rules.keep.has(id))) store.offers.delete(id); }
       store.shops.set(key, H);
-    }
-    // the price above which offers of a card from a country are still unseen (Infinity = all seen)
-    function cutFor(card, country) {
-      const g = groupOf.get(country), L = store.lists.get(listKey(card, g));
-      if (L) return L.cut;
-      const other = store.lists.get(listKey(card, g === 'bundle' ? 'quick' : 'bundle'));
-      return other && isFinite(other.low) ? other.low : 0.02;
     }
 
     /* ---------- solving ---------- */
@@ -1610,18 +1645,19 @@ const CMS = (() => {
           out.push({ kind: 'shop', name, list, score: pack(units, tiersOf(seller)) });
         }
       }
-      // unseen sellers: if one with every card at the cut prices would help, the lists that matter most go deeper
-      const deeper = new Map();
-      for (const country of groupOf.keys()) {
-        const cuts = cards.map(c => cutFor(c, country)), units = [];
-        cuts.forEach((cut, i) => { const g = lam[i] - cut; if (cut !== Infinity && g > 0) for (let q = 0; q < needs[i]; q++) units.push([g, cut]); });
-        if (pack(units, tiers[country].all) <= 0) continue;
-        cuts.forEach((cut, i) => {
-          const g = (lam[i] - cut) * needs[i], k = i + '|' + groupOf.get(country);
-          if (cut !== Infinity && g > (deeper.get(k) || 0)) deeper.set(k, g);
-        });
-      }
-      for (const [k, g] of deeper) { const [i, group] = k.split('|'); out.push({ kind: 'list', card: cards[+i], group, score: g * 0.6 - 0.3 }); }
+      // unseen sellers: a country can still win when one there with every card at the cut prices would help. Each of these
+      // pages asks for one card, in the countries where it could save most, together a tenth of all offers at most, so the
+      // 50 answers reach far up in price
+      const could = o.names.map(country => {
+        const cut = cards.map(c => cutFor(c, country)), units = [];
+        cut.forEach((p, i) => { const g = lam[i] - p; if (p !== Infinity && g > 0) for (let q = 0; q < needs[i]; q++) units.push([g, p]); });
+        return { country, cut, worth: pack(units, tiers[country].all) };
+      }).filter(x => x.worth > 0);
+      cards.forEach((card, i) => {
+        const l = could.map(x => ({ n: x.country, g: Math.min((lam[i] - x.cut[i]) * needs[i], x.worth) })).filter(x => x.g > 0.004).sort((a, b) => b.g - a.g); if (!l.length) return;
+        const names = CMO.together(l.map(x => x.n), 0.1), L = store.lists.get(listKey(card, names));
+        if (!L || !L.done) out.push({ kind: 'list', card, names, score: l[0].g * 0.8 - 0.3 });
+      });
       return out.sort((a, b) => b.score - a.score);
     }
 
@@ -1630,19 +1666,19 @@ const CMS = (() => {
       const p = [...store.offers.values()].filter(x => x.key === card.key && allowed(x)).map(x => x.price).sort((a, b) => a - b);
       return p.length >= 10 && p[9] < 0.3;
     };
-    const lowest = () => { for (const c of cards) for (const g of ['bundle', 'quick']) { const L = store.lists.get(listKey(c, g)); if (L && L.low === undefined) { let low = Infinity; for (const x of store.offers.values()) if (x.key === c.key && x.price < low) low = x.price; L.low = low; } } };
     const over = limit => S.stopped || S.pages >= limit;
 
     /* limit: pages to open at most. patience: pages without a better cart before it settles. */
     async function run({ limit = 60, patience = 22 } = {}) {
-      const first = groups.bundle.length ? 'bundle' : 'quick', second = first === 'bundle' ? 'quick' : null;
+      const small = groups.bundle.filter(n => CMO.share(n) <= 0.1), first = small.length ? small : groups.bundle.length ? groups.bundle : groups.quick, second = first === groups.quick ? [] : groups.quick;
       S.reason = '';
-      for (const c of cards) { if (over(limit)) break; if (!store.lists.has(listKey(c, first))) await readList(c, first); }
+      for (const c of cards) for (const L of store.lists.values()) if (L.names && store.lists.get(listKey(c, L.names)) === L) learn(c, L); // read by an earlier search
+      for (const c of cards) { if (over(limit)) break; if (!store.lists.has(listKey(c, first))) await readList(c, first, true); }
       lowest();
-      if (!over(limit) && second && groups.quick.length) {
+      if (!over(limit) && second.length) {
         const pricey = cards.filter(c => !cheap(c) && !store.lists.has(listKey(c, second)));
         if (pricey.length) { const f = await solve(); report(f.model, f.r); }
-        for (const c of pricey) { if (over(limit)) break; await readList(c, second); }
+        for (const c of pricey) { if (over(limit)) break; await readList(c, second, true); }
         lowest();
       }
       for (;;) {
@@ -1650,14 +1686,13 @@ const CMS = (() => {
         report(model, r);
         if (S.stopped) { S.reason = 'stopped'; break; }
         if (S.pages >= limit) { S.reason = 'limit'; break; }
-        // shops already in the cart first: their package is paid for, so anything else they have rides along free
-        // (big lists: the cart still changes a lot in between, there they compete by score like all others)
-        const open = [];
-        for (const p of S.best.shipments) for (const list of new Set(p.items.map(i => i.card.list))) { const H = store.shops.get(shopKey(p.seller, list)); if (!H) open.push([p.seller, list]); }
-        if (open.length && !S.heavy) { for (const [s, l] of open) { if (over(limit)) break; await readShop(s, l); } continue; }
-        const next = candidates(model.lam || await marginals(model));
+        // shops already in the cart first, the most promising ones: their package is paid for, so anything else they have
+        // rides along free
+        lowest();
+        const next = candidates(model.lam || await marginals(model)), paid = new Set(S.best.shipments.map(p => p.seller)), open = next.filter(c => c.kind === 'shop' && paid.has(c.name) && !store.shops.has(shopKey(c.name, c.list)));
+        if (open.length) { for (const c of open.slice(0, S.heavy ? 2 : 3)) { if (over(limit)) break; await readShop(c.name, c.list); } continue; }
         if (!next.length || next[0].score < -1.6 || (S.pages - S.lastGain >= patience && next[0].score < 0.4)) { S.reason = 'settled'; break; }
-        for (const c of next.slice(0, 2)) { if (over(limit)) break; if (c.kind === 'shop') await readShop(c.name, c.list); else await readList(c.card, c.group); }
+        for (const c of next.slice(0, 2)) { if (over(limit)) break; if (c.kind === 'shop') await readShop(c.name, c.list); else await readList(c.card, c.names); }
       }
       if (S.heavy) { on({ type: 'step', what: 'last' }); const f = await solve({ exact: true }); report(f.model, f.r); }
       return S;
@@ -1667,7 +1702,7 @@ const CMS = (() => {
   const newStore = () => ({ offers: new Map(), sellers: new Map(), lists: new Map(), shops: new Map() });
   return { create, newStore, countryGroups, PER_LIST };
 })();
-CM.css(":root{--cm-text:#e8e6e0;--cm-dim:#9aa2af;--cm-line:#303744;--cm-panel:#191d25;--cm-panel2:#232935;--cm-panel3:#2e3645;--cm-acc:#8fb5ff;--cm-accbg:#24406f;--cm-cream:#f0e8d6;--cm-ink:#20232a;--cm-red:#e0635b;--cm-good:#5fbf80;--cm-gold:#e0ab45;--cm-pa:#7fb0ff;--cm-pb:#ff9f86;--cm-pc:#8fd694;--cm-pd:#d9a2f0;--cm-num:Bahnschrift,\"DIN Alternate\",\"Roboto Condensed\",\"Segoe UI\",sans-serif}\n[data-bs-theme=light]{--cm-text:#22262e;--cm-dim:#5c6470;--cm-line:#d3d8e0;--cm-panel:#f7f8fa;--cm-panel2:#eceff4;--cm-panel3:#dfe4ec;--cm-acc:#1f57c3;--cm-accbg:#cfe0ff;--cm-red:#b3372f;--cm-good:#1f7a43;--cm-gold:#94600a;--cm-pa:#1f5fc4;--cm-pb:#b84a2c;--cm-pc:#1f7a43;--cm-pd:#8437a8}\n.cm-gone.cm-gone.cm-gone,.cms-ship,.cms-bar,.cnf-note{display:none!important}\n#cm-old{position:fixed;right:20px;bottom:20px;z-index:1090;display:flex;gap:16px;align-items:center;max-width:470px;padding:14px 18px;border-radius:5px;background:var(--cm-cream);color:var(--cm-ink);box-shadow:0 12px 34px #0009;font-size:14px;line-height:1.4}\n#cm-old p{margin:0}#cm-old b{color:inherit}#cm-old button{padding:6px 16px;border:0;border-radius:3px;background:var(--cm-ink);color:var(--cm-cream);cursor:pointer}\nmain.cm-taken.cm-taken>*:not(.cm-root){display:none!important}\nhtml.cm-own .parallax-mirror,html.cm-own .parallax-container{display:none!important}\n.cm-flag{width:18px;height:12px;border-radius:1.5px;box-shadow:0 0 0 1px #0005;vertical-align:-1px;flex:none}\n.cm-pic{background:var(--cm-panel3);color:transparent;font-size:0}\n.cm-nopic{background:repeating-linear-gradient(135deg,var(--cm-panel2) 0 6px,var(--cm-panel3) 6px 12px)}\n.cm-link{background:none;border:0;padding:0;color:var(--cm-acc);text-decoration:underline;text-underline-offset:2px;cursor:pointer;font:inherit}\n.cm-switch{display:inline-flex;align-items:center;gap:8px;background:none;border:0;padding:3px 0;color:var(--cm-dim);font:inherit;font-size:13px;cursor:pointer;min-width:92px}\n.cm-switch i{position:relative;width:34px;height:18px;border-radius:9px;background:var(--cm-panel3);box-shadow:inset 0 0 0 1px var(--cm-line);flex:none;transition:background .15s}\n.cm-switch i:after{content:\"\";position:absolute;left:3px;top:3px;width:12px;height:12px;border-radius:50%;background:var(--cm-dim);transition:transform .15s}\n.cm-switch[aria-checked=true]{color:var(--cm-text)}\n.cm-switch[aria-checked=true] i{background:var(--cm-good)}\n.cm-switch[aria-checked=true] i:after{transform:translateX(16px);background:#fff}\n#cm-quick{display:inline-block;position:relative;vertical-align:middle;text-align:left;text-transform:none}\n#cm-quick .cm-qbtn{display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 10px;border:1px solid #ffffff26;border-radius:4px;background:#ffffff0d;color:inherit;font-size:12px;cursor:pointer}\n#cm-quick .cm-qbtn:hover,#cm-quick .cm-qbtn[aria-expanded=true]{background:#ffffff1f}\n#cm-quick .cm-qbtn b{font-weight:500;margin-left:2px}\n#cm-quick .cm-qbtn.none .cut{display:none}\n#cm-quick .cm-flag.off{opacity:.62}\n.cm-qmenu{position:absolute;right:0;top:calc(100% + 8px);width:310px;max-height:calc(100vh - 90px);overflow:auto;padding:16px 18px;background:var(--cm-panel);color:var(--cm-text);border:1px solid var(--cm-line);border-radius:6px;box-shadow:0 12px 34px #0008;z-index:1080;font-size:14px;line-height:1.4}\n.cm-qmenu[hidden]{display:none}\n.cm-qmenu h3{margin:0;font-size:16px;color:inherit}\n.cm-qmenu p{margin:4px 0 10px;color:var(--cm-dim);font-size:12.5px}\n.cm-qmenu ul{list-style:none;margin:0 0 8px;padding:0}\n.cm-qmenu li{display:flex;align-items:center;gap:10px;padding:5px 0;border-top:1px solid var(--cm-line)}\n.cm-qmenu li b{flex:1;font-weight:500}\n.cm-qmenu .cm-all{display:block;margin-top:12px;padding-top:12px;border-top:1px solid var(--cm-line);color:var(--cm-acc)}\n#cm-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;justify-content:flex-end;padding:0 0 8px;color:var(--cm-dim);font-size:13px}\n#cm-bar select,#cm-bar summary{height:28px;padding:0 26px 0 9px;border:1px solid var(--cm-line);border-radius:3px;background:var(--cm-panel2);color:var(--cm-text);font-size:13px;line-height:26px}\n#cm-bar select{padding-right:6px}\n#cm-bar .cm-by{margin-left:14px}\n.cm-drop{position:relative;display:inline-block}\n.cm-drop summary{list-style:none;cursor:pointer;position:relative}\n.cm-drop summary::-webkit-details-marker{display:none}\n.cm-drop summary:after{content:\"\";position:absolute;right:10px;top:9px;width:6px;height:6px;border:solid currentColor;border-width:0 1.500px 1.500px 0;transform:rotate(45deg)}\n.cm-drop>div{position:absolute;right:0;top:32px;z-index:40;width:220px;padding:8px 12px 12px;background:var(--cm-panel);border:1px solid var(--cm-line);border-radius:5px;box-shadow:0 10px 28px #0007;color:var(--cm-text)}\n.cm-drop label{display:flex;align-items:center;gap:8px;margin:0;padding:5px 0;cursor:pointer}\n.cm-drop input{width:16px;height:16px;margin:0;accent-color:#3f78d6}\n.cm-drop>div select{width:100%;margin-top:6px;padding:0 6px!important}\n.cm-sort{display:inline-flex}\n.cm-sort button{height:28px;padding:0 10px;border:1px solid var(--cm-line);margin-left:-1px;background:var(--cm-panel2);color:var(--cm-text);font-size:12.5px;cursor:pointer}\n.cm-sort button:first-child{border-radius:3px 0 0 3px;margin-left:0}.cm-sort button:last-child{border-radius:0 3px 3px 0}\n.cm-sort button i{font-style:normal;font-weight:700}\n.cm-sort button[aria-pressed=true]{background:var(--cm-text);border-color:var(--cm-text);color:var(--cm-ink);font-weight:600}\n[data-bs-theme=light] .cm-sort button[aria-pressed=true]{color:#fff}\n.cm-ta{--cm-t:var(--cm-pa)}.cm-tb{--cm-t:var(--cm-pb)}.cm-tc{--cm-t:var(--cm-pc)}.cm-td{--cm-t:var(--cm-pd)}\n.cm-sort button[class^=cm-t]:not([aria-pressed=true]) i{color:var(--cm-t)}\n.cm-sort button[class^=cm-t][aria-pressed=true]{background:var(--cm-t);border-color:var(--cm-t);color:#14161b}\n.cm-post{display:flex;flex-direction:column;align-items:flex-end;line-height:1.3;font-size:12px;color:var(--cm-dim);font-variant-numeric:tabular-nums}\n.cm-line{display:flex;align-items:baseline;gap:4px;white-space:nowrap;cursor:default}\n.cm-line i{font-style:normal;font-size:10px;font-weight:700;letter-spacing:.02em}\n.cm-line small{font-size:10.5px;opacity:.75}\n.cm-line small.full{color:var(--cm-gold);opacity:1}\n.cm-line[class*=cm-t]{color:var(--cm-t,var(--cm-dim))}\n.cm-line.no span{text-decoration:line-through;opacity:.6}\n.cm-few .col-offer .item-count,.cm-few .mobile-offer-container .item-count{color:var(--cm-gold)!important;font-weight:700}\n.article-row.cm-nopost>*{opacity:.42}\n.article-row.cm-nopost:hover>*{opacity:.85}\n.cm-ver{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 7px 0 3px;margin-right:6px;border-radius:3px;background:color-mix(in srgb,var(--cm-v) 24%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--cm-v) 70%,transparent);color:var(--cm-text);font-size:12px;line-height:1;white-space:nowrap;vertical-align:middle}\n.cm-ver b{font-weight:600}.cm-ver small{font-size:10.5px;opacity:.75}\n.cm-ver img{width:14px;height:20px;object-fit:cover;border-radius:1px}\n.cm-ver.flat{padding-left:7px;height:19px;margin:0 0 0 6px}\n.card-body>.cm-ver.flat{align-self:center;height:22px;margin:8px 0 0}\n.article-row.cm-has>.col-icon{box-shadow:inset 3px 0 0 var(--cm-v)!important}\n.article-row.cm-gold.cm-gold>*{background-color:color-mix(in srgb,var(--cm-gold) 20%,var(--cm-panel))!important;box-shadow:none!important;transition:background-color .25s}\n.article-row.cm-gold.cm-gold>.col-icon,.article-row.cm-gold.cm-gold:not(:has(>.col-icon))>.col-sellerProductInfo{box-shadow:inset 5px 0 0 var(--cm-gold)!important}\n.article-row.cm-flash.cm-flash>*{background-color:color-mix(in srgb,var(--cm-gold) 48%,var(--cm-panel))!important}\n.cm-gold .col-offer{position:relative}\n.cm-take{position:absolute;top:50%;right:calc(100% + 38px);transform:translateY(-50%);padding:3px 11px;border-radius:3px;background:var(--cm-gold);color:#17181c;font-size:13px;font-weight:700;line-height:1.35;white-space:nowrap}\n.cm-gold select[name^=\"amount[\"]{border-color:var(--cm-gold)!important}\n[data-bs-theme=light] .cm-take,[data-bs-theme=light] #cm-best .cm-bbgo:not(.wait){color:#fff}\n#cm-best{margin:0 0 10px;padding:12px 16px;border:1px solid color-mix(in srgb,var(--cm-gold) 55%,transparent);border-left:5px solid var(--cm-gold);border-radius:4px;background:color-mix(in srgb,var(--cm-gold) 8%,var(--cm-panel));color:var(--cm-text);font-size:14px;line-height:1.4}\n#cm-best p{margin:0}#cm-best>div:first-child{display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center;justify-content:space-between}\n#cm-best strong{margin:0 6px;font-family:var(--cm-num);font-size:27px;font-weight:600;line-height:1;color:var(--cm-gold)}#cm-best span{color:var(--cm-dim)}\n#cm-best button{font:inherit;color:inherit;cursor:pointer}\n#cm-best .cm-bbgo{display:flex;flex-direction:column;align-items:flex-start;padding:6px 16px;border:0;border-radius:4px;background:var(--cm-gold);color:#17181c;line-height:1.25;text-align:left;text-decoration:none}\n#cm-best .cm-bbgo small{font-size:12px;opacity:.8}#cm-best .cm-bbgo:hover{filter:brightness(1.08)}#cm-best .cm-bbgo.wait{background:var(--cm-panel3);color:var(--cm-text);filter:none}\n.cm-bbs{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}\n#cm-best .cm-bbs button{padding:4px 11px;border:1px solid color-mix(in srgb,var(--cm-gold) 55%,transparent);border-radius:3px;background:transparent}#cm-best .cm-bbs button:hover{background:color-mix(in srgb,var(--cm-gold) 18%,transparent)}\n.cm-bbs i{margin-left:5px;font-family:var(--cm-num);font-style:normal;font-weight:600}.cm-bbs em{font-style:normal;font-size:12px;color:var(--cm-dim)}\n.cm-bbf{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-top:10px;font-size:13px}.cm-bbf:empty{display:none}\n#cm-best .cm-bbp{padding:3px 10px;border:1px solid var(--cm-line);border-radius:3px;background:var(--cm-panel2)}#cm-best .cm-bbp[aria-pressed=true]{border-color:var(--cm-gold);box-shadow:inset 0 0 0 1px var(--cm-gold)}#cm-best .cm-bbp small{color:var(--cm-dim)}#cm-best .cm-bbp[class*=cm-t] b{color:var(--cm-t)}\n#cm-best .cm-bbk,#cm-best .cm-bbn{margin-left:4px}\n#cm-best .cm-bbd{padding:3px 11px;border:1px solid color-mix(in srgb,var(--cm-gold) 55%,transparent);border-radius:3px;background:var(--cm-panel2);font-weight:600}#cm-best .cm-bbd:hover{border-color:var(--cm-gold)}\n#cm-best .cm-spin{display:inline-block;width:11px;height:11px;margin-right:7px;border:2px solid var(--cm-line);border-top-color:var(--cm-gold);border-radius:50%;vertical-align:-1px;animation:cm-turn .8s linear infinite}@keyframes cm-turn{to{transform:rotate(1turn)}}#cm-best .cm-bbx{margin-top:9px;padding:7px 11px;border-left:4px solid var(--cm-red);background:var(--cm-panel2)}\n#cm-strip{flex:0 0 100%;width:100%;margin:18px 0 4px;color:var(--cm-text)}\n#cm-strip>p{margin:0 0 8px;font-size:14px}#cm-strip>p span{color:var(--cm-dim)}\n.cm-tiles{display:flex;gap:10px;overflow-x:auto;padding-bottom:8px;scrollbar-width:thin}\n.cm-tile{display:flex;gap:10px;flex:0 0 212px;padding:8px;border:1px solid var(--cm-line);border-left:4px solid var(--cm-v);border-radius:4px;background:var(--cm-panel);font-size:13px;line-height:1.35}\n.cm-tile.here{background:var(--cm-panel3)}.cm-tile.only{outline:2px solid var(--cm-v)}\n.cm-tile img{width:74px;height:103px;object-fit:cover;border-radius:4px}\n.cm-tile>div{display:flex;flex-direction:column;align-items:flex-start;min-width:0}\n.cm-tile small,.cm-tile span{color:var(--cm-dim);font-size:12px}\n.cm-tile strong{font-family:var(--cm-num);font-size:19px;font-weight:600;margin-top:2px}\n.cm-tile em,.cm-vt em{font-style:normal;font-size:11.5px;font-weight:600;color:var(--cm-good)}\n.cm-tile button{margin-top:auto;padding:2px 8px;border:1px solid var(--cm-line);border-radius:3px;background:var(--cm-panel2);color:var(--cm-text);font-size:12px;cursor:pointer}\n#cm-note,#cm-note2{padding:9px 12px;color:var(--cm-dim);font-size:13px;text-align:center}\n#cm-note.big{flex:0 0 100%;padding:44px 16px;font-size:15px;color:var(--cm-text)}\n#cm-note button{display:inline-flex;flex-direction:column;margin-left:12px;padding:5px 14px;border:1px solid var(--cm-line);border-radius:3px;background:var(--cm-panel2);color:var(--cm-text);line-height:1.25;cursor:pointer;vertical-align:middle}\n#cm-note button small{color:var(--cm-dim);font-size:11px}\n#cm-steps{margin:0 0 14px;padding:11px 15px;border:1px solid var(--cm-line);border-radius:4px;background:var(--cm-panel);color:var(--cm-text);font-size:13.5px}\n#cm-steps h3{margin:0 0 3px;font-size:15px;color:inherit}#cm-steps p{margin:0}#cm-steps b{color:var(--cm-t)}\n.cm-room{margin:7px 0 0;font-size:12.5px;line-height:1.4;color:var(--cm-dim)}\n#cm-cart{margin:0 0 18px;padding:13px 17px;border:1px solid var(--cm-red);border-left-width:6px;border-radius:4px;background:color-mix(in srgb,var(--cm-red) 13%,transparent);color:var(--cm-text)}\n.cm-warn{display:inline-block;padding:1px 7px;border-radius:3px;background:var(--cm-red);color:#fff;font-size:11.5px;font-weight:700;white-space:nowrap}\n#cm-peek{position:fixed;z-index:2147483000;width:300px;pointer-events:none;border-radius:12px;overflow:hidden;background:var(--cm-panel);box-shadow:0 16px 44px #000a}\n#cm-peek[hidden]{display:none}\n#cm-peek img{display:block;width:300px;height:419px;object-fit:cover}\n#cm-peek p{display:flex;gap:7px;align-items:baseline;margin:0;padding:6px 12px;border-top:3px solid var(--cm-v);color:var(--cm-text);font-size:13px}\n#cm-peek span{margin-left:auto;font-family:var(--cm-num)}\n.cm-finding #AutoCompleteResult,.cm-finding header .autocomplete-results{display:none!important}\n#cm-find{position:fixed;z-index:1075;max-height:calc(100vh - 120px);overflow:auto;border:1px solid var(--cm-line);border-radius:6px;background:var(--cm-panel);color:var(--cm-text);box-shadow:0 18px 50px #000a;font-size:13.5px}\n#cm-find[hidden]{display:none}\n.cm-fr{display:grid;grid-template-columns:minmax(230px,31%) 1fr;gap:12px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--cm-line)}\n.cm-fr:hover,.cm-fr:focus-within{background:var(--cm-panel2)}\n.cm-fn{display:flex;gap:11px;align-items:center;min-width:0;color:var(--cm-text)!important;text-decoration:none!important}\n.cm-fn img{width:43px;height:60px;object-fit:cover;border-radius:3px;flex:none}\n.cm-fn span{min-width:0}.cm-fn i{font-style:normal;color:var(--cm-dim);white-space:nowrap}.cm-fn small{display:block;color:var(--cm-dim)}\n.cm-fv{display:flex;flex-wrap:wrap;gap:5px}\n.cm-fv a{display:grid;grid-template-columns:auto auto;column-gap:7px;align-items:baseline;padding:3px 9px 4px;border:1px solid var(--cm-line);border-left:3px solid var(--cm-v);border-radius:3px;background:var(--cm-panel);color:var(--cm-text)!important;text-decoration:none!important;line-height:1.25}\n.cm-fv a:hover{border-color:var(--cm-v)}\n.cm-fv a b{font-weight:500;color:color-mix(in srgb,var(--cm-v) 65%,var(--cm-text))}.cm-fv a small{color:var(--cm-dim);font-size:11px;text-align:right}\n.cm-fv a strong{grid-column:1/-1;font-family:var(--cm-num);font-size:15.5px;font-weight:600}\n.cm-fv a.near strong{color:var(--cm-good)}\n.cm-fv a.more{border-left-width:1px;align-content:center;color:var(--cm-dim)!important}\n.cm-ff{margin:0;padding:9px 14px;color:var(--cm-dim);font-size:12.5px}\n.cm-wait{padding:26px 14px;text-align:center}\n.cm-root{color:var(--cm-text)}\n#cm-settings,#cm-lists,#cm-editor{--w:1320px;width:min(var(--w),calc(100vw - 48px));margin-left:calc(50% - min(var(--w)/2,50vw - 24px));padding:20px 0 70px;font-size:14px;line-height:1.45;box-sizing:border-box}\n#cm-editor{--w:1560px;padding-top:12px}\nhtml.cm-wide #cm-editor{--w:2280px}html.cm-wide #cm-lists{--w:1840px}\n.cm-ui *,#cm-settings *{box-sizing:border-box}\n.cm-ui h1,.cm-ui h2,.cm-ui h3,.cm-ui p,#cm-settings h1,#cm-settings h2,#cm-settings p{margin:0;color:inherit;text-transform:none}\n.cm-ui b,.cm-ui strong,.cm-ui small,.cm-ui span,#cm-settings b,#cm-settings span{color:inherit}\n.cm-ui a{color:var(--cm-acc);text-decoration:none}.cm-ui a:hover{text-decoration:underline}\n.cm-ui button,.cm-ui input,.cm-ui select,.cm-ui textarea,#cm-settings button,#cm-settings select{font:inherit;color:inherit}\n.cm-ui button:not(:disabled),#cm-settings button:not(:disabled){cursor:pointer}\n.cm-ui button:disabled{opacity:.45}\n.cm-ui :focus-visible,#cm-settings :focus-visible,#cm-quick :focus-visible,#cm-bar :focus-visible,#cm-best :focus-visible{outline:2px solid var(--cm-acc);outline-offset:2px}\n.cm-ui [hidden],#cm-settings [hidden]{display:none!important}\n.cm-dim{color:var(--cm-dim)!important}.cm-n{font-family:var(--cm-num);font-variant-numeric:tabular-nums;font-weight:600}\n.cm-i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.700;stroke-linecap:round;stroke-linejoin:round;flex:none}\n.cm-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.cm-row.end{justify-content:flex-end;margin-top:18px}\n.cm-top{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;flex-wrap:wrap;margin-bottom:20px}\n.cm-top h1{font-family:var(--cm-num);font-size:34px;font-weight:600;line-height:1.05}.cm-top p{color:var(--cm-dim);margin-top:4px}\n.cm-btn{display:inline-flex;flex-direction:column;justify-content:center;align-items:flex-start;min-height:36px;padding:6px 14px;border:1px solid var(--cm-line);border-radius:4px;background:var(--cm-panel2);line-height:1.25;text-align:left}\n.cm-btn:has(svg){flex-direction:row;align-items:center;gap:6px}\n.cm-btn b{font-weight:600}.cm-btn small{font-size:12px;opacity:.8}\n.cm-btn:hover:not(:disabled){border-color:var(--cm-dim);text-decoration:none!important}\n.cm-ui .cm-btn.cream{background:var(--cm-cream);border-color:var(--cm-cream);color:var(--cm-ink)}\n.cm-ui .cm-btn.cream:hover:not(:disabled){background:#fff}\n.cm-ui .cm-btn.blue{background:var(--cm-accbg);border-color:var(--cm-accbg);color:var(--cm-text)}\n.cm-ui .cm-btn.red{background:var(--cm-red);border-color:var(--cm-red);color:#fff}\n.cm-btn.small{min-height:30px;padding:4px 12px;font-size:13px}\n.cm-del{background:none;border:0;padding:4px 8px;color:var(--cm-red)!important}.cm-del:hover:not(:disabled){text-decoration:underline}\n.cm-round{display:inline-grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:50%;background:#10141cdd;color:#fff!important}\n.cm-round:hover:not(:disabled){background:#2c5fb0}\n.cm-msg{display:flex;gap:12px;align-items:baseline;margin:12px 0;padding:10px 15px;border-left:4px solid var(--cm-acc);background:var(--cm-panel2)}\n.cm-msg.bad{border-color:var(--cm-red)}.cm-msg .cm-link{margin-left:auto}\n.cm-work{margin:12px 0;padding:12px 15px;border-left:4px solid var(--cm-cream);background:var(--cm-panel2)}\n.cm-work span{color:var(--cm-dim);font-size:12.5px}\n.cm-prog{height:6px;margin:8px 0;border-radius:3px;background:var(--cm-panel3);overflow:hidden}.cm-prog i{display:block;height:100%;background:var(--cm-cream);transition:width .4s}\n.cm-foot{margin-top:22px!important;color:var(--cm-dim)!important;font-size:13px}\n#cm-back{margin:14px 0 0}\n.cm-decks{display:grid;grid-template-columns:repeat(auto-fill,minmax(370px,1fr));gap:14px}\n.cm-deck{position:relative;display:flex;border:1px solid var(--cm-line);border-radius:8px;background:var(--cm-panel);overflow:hidden;min-height:176px}\n.cm-deck:hover{border-color:var(--cm-dim)}\n.cm-art{flex:0 0 126px;background:var(--cm-panel3)}.cm-art img{display:block;width:126px;height:100%;min-height:176px;object-fit:cover;object-position:50% 0}\n.cm-deck>div{flex:1;display:flex;flex-direction:column;gap:1px;padding:13px 16px;min-width:0}\n.cm-deck h2{font-size:18px;font-weight:600;padding-right:34px;overflow-wrap:anywhere}.cm-ui .cm-deck h2 a{color:var(--cm-text)}\n.cm-deck .cm-row{margin-top:auto;padding-top:10px}\n.cm-deck>.cm-round{position:absolute;right:10px;top:10px;background:var(--cm-panel3);color:var(--cm-text)!important}\n.cm-dots{display:flex;gap:5px;height:12px}.cm-dots i,.cm-chip i{width:11px;height:11px;border-radius:50%;display:inline-block}\n.cm-edit{display:grid;grid-template-columns:minmax(420px,33%) minmax(0,1fr);gap:16px;align-items:start}\n.cm-find{position:sticky;top:104px;display:flex;flex-direction:column;height:calc(100vh - 124px);border:1px solid var(--cm-line);border-radius:8px;background:var(--cm-panel);overflow:hidden}\n.cm-q{display:flex;align-items:center;gap:9px;margin:14px 14px 10px;padding:0 13px;border:1px solid var(--cm-line);border-radius:20px;background:var(--cm-panel2)}\n.cm-q:focus-within{border-color:var(--cm-acc)}\n.cm-q input{flex:1;height:38px;border:0;background:none;outline:0!important;min-width:0}\n#cm-pills{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px}\n.cm-pill{height:30px;padding:0 13px;border:1px solid var(--cm-line);border-radius:15px;background:transparent;font-size:13px}\n.cm-pill:hover:not(:disabled){border-color:var(--cm-dim)}\n.cm-pill.on{background:var(--cm-accbg);border-color:var(--cm-accbg)}.cm-pill[aria-expanded=true]{border-color:var(--cm-acc)}\n.cm-pill b{font-weight:700;margin-left:2px}\n#cm-choices{display:flex;flex-wrap:wrap;gap:6px;align-items:center;max-height:210px;overflow:auto;margin:10px 14px 0;padding:11px;border-radius:6px;background:var(--cm-panel2)}\n#cm-choices>span{width:100%;color:var(--cm-dim);font-size:12.5px}\n.cm-chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--cm-line);border-radius:4px;background:var(--cm-panel);font-size:13px}\n.cm-chip small{opacity:.6}.cm-chip:hover{border-color:var(--cm-dim)}\n.cm-ui .cm-chip.on{background:var(--cm-acc);border-color:var(--cm-acc);color:#10141c}\n.cm-meta{display:flex;justify-content:space-between;align-items:center;margin:11px 14px 8px;color:var(--cm-dim);font-size:13px}\n.cm-meta label{margin:0;color:inherit}\n.cm-ui select{height:30px;padding:0 8px;border:1px solid var(--cm-line);border-radius:4px;background:var(--cm-panel2)}\n#cm-found{flex:1;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px;align-content:start;padding:4px 14px 14px;border-top:1px solid var(--cm-line);scrollbar-width:thin}\n#cm-found>.cm-wait{grid-column:1/-1}\n.cm-hit{position:relative}\n.cm-hit>button:first-child{display:block;width:100%;padding:0;border:0;background:none;border-radius:6px;overflow:hidden;position:relative}\n.cm-hit img{display:block;width:100%;aspect-ratio:251/351;object-fit:cover;border-radius:6px}\n.cm-hit>button:first-child i{position:absolute;inset:0;display:grid;place-items:center;font:600 46px/1 var(--cm-num);color:#fff;background:#0a0e1599;opacity:0;transition:opacity .1s}\n.cm-hit>button:first-child:hover i,.cm-hit>button:first-child:focus-visible i{opacity:1}\n.cm-hit.in img{outline:3px solid var(--cm-acc);outline-offset:-3px}\n.cm-tag{position:absolute;left:5px;bottom:5px;padding:1px 6px;border-radius:3px;background:#10141ce6;color:#fff!important;font:600 13px/1.5 var(--cm-num);pointer-events:none}\n.cm-x{position:absolute;right:5px;bottom:5px;min-width:32px;padding:3px 7px;border-radius:5px;background:#2c5fb0;color:#fff!important;font:600 14px/1.2 var(--cm-num);text-align:center;pointer-events:none}\n.cm-hit .cm-round{position:absolute;left:5px;top:5px;opacity:0}.cm-hit:hover .cm-round,.cm-hit .cm-round:focus-visible{opacity:1}\n#cm-list{border:1px solid var(--cm-line);border-radius:8px;background:var(--cm-panel);min-height:calc(100vh - 124px)}\n#cm-list.busy #cm-mine{opacity:.55;pointer-events:none}\n#cm-head{padding:13px 18px 14px;border-bottom:1px solid var(--cm-line)}\n.cm-bar1{display:flex;align-items:center;gap:14px;flex-wrap:wrap}\n.cm-pick{margin:0}.cm-bar1 select{height:38px;max-width:340px;font-size:18px;font-weight:600;padding:0 10px}\n.cm-worth{margin-left:auto!important;font-size:15px}.cm-worth b{font-size:26px}.cm-worth small{color:var(--cm-dim);font-size:12.5px}\n.cm-bar2{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:13px}.cm-gap{flex:1}\n#cm-stats{display:flex;flex-wrap:wrap;gap:12px 40px;padding:13px 18px;border-bottom:1px solid var(--cm-line);font-size:13px}\n#cm-stats h3{font-size:13px;font-weight:600;margin-bottom:5px}#cm-stats h3 span{color:var(--cm-dim);font-weight:400;margin-left:8px}#cm-stats p b{display:inline-block;min-width:24px;text-align:right;margin-right:4px}\n.cm-curve>div{display:flex;gap:7px;align-items:flex-end;height:78px}.cm-curve span{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;min-width:19px;height:100%;margin:0!important}\n.cm-curve i{width:17px;background:#5b93d8;border-radius:2px 2px 0 0}.cm-curve em{font-style:normal;color:var(--cm-dim);font-size:11.5px}.cm-curve small{font-family:var(--cm-num);font-size:12px}\n#cm-mine{display:grid;grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:34px 20px;padding:36px 24px 30px 18px}\n.cm-card{position:relative;font-size:13px;line-height:1.35}\n.cm-card>h3{position:absolute;left:0;top:-24px;font-size:13px;font-weight:600;white-space:nowrap}.cm-card>h3 span{color:var(--cm-dim);font-weight:400}\n.cm-stack{position:relative;border-radius:8px;margin-bottom:12px}\n.cm-stack img{position:relative;z-index:1;display:block;width:100%;aspect-ratio:251/351;object-fit:cover;border-radius:7px}\n.cm-stack:before,.cm-stack:after{content:\"\";position:absolute;inset:0;border-radius:7px;border:1px solid var(--cm-dim);background:var(--cm-panel2);opacity:.75}\n.cm-stack:before{transform:translate(calc(3px*min(1,var(--n) - 1)),calc(3px*min(1,var(--n) - 1)));z-index:0}\n.cm-stack:after{transform:translate(calc(6px*min(1,max(0,var(--n) - 2))),calc(6px*min(1,max(0,var(--n) - 2))));z-index:-1}\n.cm-card{isolation:isolate}\n.cm-stack .cm-x{right:-5px;bottom:-5px;z-index:2;font-size:15px}\n.cm-hov{position:absolute;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;gap:10px;opacity:0;transition:opacity .1s;pointer-events:none}\n.cm-stack:hover .cm-hov,.cm-stack:focus-within .cm-hov{opacity:1;pointer-events:auto}\n.cm-hov button{width:42px;height:42px;border:0;border-radius:50%;background:#10141ce8;color:#fff!important;font:600 25px/1 var(--cm-num)}.cm-hov button:hover{background:#2c5fb0}\n.cm-stack .cm-round{position:absolute;left:6px;top:6px;z-index:3;opacity:0}.cm-stack:hover .cm-round,.cm-stack .cm-round:focus-visible{opacity:1}\n.cm-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cm-card>p{min-height:19px}.cm-cond{padding:0 5px;border:1px solid var(--cm-line);border-radius:3px}\n.cm-chg{position:absolute;right:-4px;top:-9px;z-index:4;padding:1px 8px;border-radius:3px;background:var(--cm-cream);color:var(--cm-ink);font-style:normal;font-size:11.5px;font-weight:700}\n.cm-near{margin-top:3px;padding:1px 8px;border:1px solid var(--cm-line);border-radius:3px;background:var(--cm-panel2);font-size:11.5px;color:var(--cm-good)!important}\n.cm-card.gone .cm-stack img{opacity:.28;filter:grayscale(1)}.cm-card.gone{--n:1}.cm-card.gone p{color:var(--cm-dim)}.cm-card.gone .cm-near{color:var(--cm-text)!important}\n.cm-none{grid-column:1/-1;display:flex;flex-direction:column;align-items:center;gap:5px;padding:90px 20px;color:var(--cm-dim)}.cm-none b{color:var(--cm-text)}\n.cm-dialog{width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 48px);margin:auto;padding:22px 24px;border:1px solid var(--cm-line);border-radius:8px;background:var(--cm-panel);color:var(--cm-text);font-size:14px;line-height:1.45;overflow:auto}\n.cm-dialog.wide{width:min(1060px,calc(100vw - 32px))}.cm-dialog::backdrop{background:#000a}\n.cm-dialog h2{font-size:21px;font-weight:600}.cm-dialog h2 span{color:var(--cm-dim);font-weight:400}.cm-dialog h3{font-size:15px;margin-bottom:6px}\n.cm-f{display:flex;flex-direction:column;gap:5px;margin:15px 0 5px;font-weight:600}\n.cm-dialog input[type=text],.cm-dialog textarea{width:100%;padding:8px 11px;border:1px solid var(--cm-line);border-radius:4px;background:var(--cm-panel2);font-weight:400}.cm-dialog textarea{font-family:Consolas,monospace;font-size:13px;resize:vertical}\n.cm-vhead{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:14px}\n.cm-any{display:flex;gap:11px;align-items:flex-start;margin:0 0 14px;cursor:pointer}.cm-any input{width:18px;height:18px;margin-top:2px;accent-color:#3f78d6}.cm-any small{display:block;color:var(--cm-dim)}\n.cm-vers{display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:12px}\n.cm-vt{display:flex;flex-direction:column;align-items:flex-start;padding:7px;border:1px solid var(--cm-line);border-top:4px solid var(--cm-v);border-radius:5px;background:var(--cm-panel2);text-align:left}\n.cm-vt:hover{border-color:var(--cm-v)}.cm-vt.on{outline:3px solid var(--cm-acc)}\n.cm-vt img{width:100%;aspect-ratio:251/351;object-fit:cover;border-radius:4px;margin-bottom:6px}.cm-vt small{color:var(--cm-dim)}.cm-vt strong{font-size:18px}\n.cm-opts{display:flex;flex-wrap:wrap;gap:16px 36px;margin-top:18px;padding-top:16px;border-top:1px solid var(--cm-line)}.cm-opts b{display:block;margin-bottom:6px}\n.cm-half{display:grid;grid-template-columns:1fr 1fr;gap:24px}.cm-half p{margin:7px 0 10px}\n.cm-two{display:grid;grid-template-columns:230px minmax(0,1fr);gap:40px;align-items:start}\n.cm-two nav{display:flex;flex-direction:column;position:sticky;top:110px}\n.cm-two nav button{padding:8px 13px;border:0;border-left:3px solid transparent;background:none;text-align:left}\n.cm-two nav button:hover{background:var(--cm-panel2)}.cm-two nav button[aria-current=true]{border-color:var(--cm-acc);background:var(--cm-panel2);font-weight:600}\n.cm-two section{max-width:860px}.cm-two h2{font-size:22px;font-weight:600;padding-bottom:10px;border-bottom:1px solid var(--cm-line)}\n.cm-lead{padding:12px 0;color:var(--cm-dim)!important}\n.cm-set{display:flex;justify-content:space-between;align-items:center;gap:30px;padding:15px 0;border-bottom:1px solid var(--cm-line)}\n.cm-set>div{max-width:620px}.cm-set b{font-weight:600}.cm-set label{margin:0}.cm-set p{color:var(--cm-dim);font-size:13px;margin-top:2px}.cm-set select{height:34px;padding:0 9px;border:1px solid var(--cm-line);border-radius:4px;background:var(--cm-panel2);min-width:190px}\n.cm-langs{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:0 34px;padding-bottom:8px;border-bottom:1px solid var(--cm-line)}\n.cm-langs>div{display:flex;align-items:center;gap:10px;padding:7px 0}.cm-langs b{flex:1;font-weight:500}.cm-fix{white-space:nowrap}\n@media(max-width:1100px){.cm-edit{grid-template-columns:1fr}.cm-find{position:static;height:70vh}.cm-fr{grid-template-columns:1fr}}\n@media(max-width:760px){.cm-two,.cm-half{grid-template-columns:1fr;gap:16px}.cm-two nav{position:static;flex-direction:row;overflow-x:auto}.cm-two nav button{white-space:nowrap}.cm-set{flex-wrap:wrap;gap:8px}#cm-quick .cm-qbtn b{display:none}.cm-decks{grid-template-columns:1fr}#cm-mine{grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:30px 14px}#cm-bar{justify-content:flex-start}}\n@media(max-width:1199px){.cm-take{top:0;right:0;transform:none;padding:0 8px;border-radius:0 0 0 4px;font-size:11px}}\n@media(max-width:575px){#cm-nav-lists,#cm-nav-settings{display:none!important}}\n@media(hover:none){.cm-hov,.cm-stack .cm-round,.cm-hit .cm-round{opacity:1;pointer-events:auto}}\n@media(prefers-reduced-motion:reduce){#cm-best .cm-spin{animation-duration:3s}.cm-ui *,.cm-switch *{transition:none!important}}");
+CM.css(":root{--cm-text:#e8e6e0;--cm-dim:#9aa2af;--cm-line:#303744;--cm-panel:#191d25;--cm-panel2:#232935;--cm-panel3:#2e3645;--cm-acc:#8fb5ff;--cm-accbg:#24406f;--cm-cream:#f0e8d6;--cm-ink:#20232a;--cm-red:#e0635b;--cm-good:#5fbf80;--cm-gold:#e0ab45;--cm-pa:#7fb0ff;--cm-pb:#ff9f86;--cm-pc:#8fd694;--cm-pd:#d9a2f0;--cm-num:Bahnschrift,\"DIN Alternate\",\"Roboto Condensed\",\"Segoe UI\",sans-serif}\n[data-bs-theme=light]{--cm-text:#22262e;--cm-dim:#5c6470;--cm-line:#d3d8e0;--cm-panel:#f7f8fa;--cm-panel2:#eceff4;--cm-panel3:#dfe4ec;--cm-acc:#1f57c3;--cm-accbg:#cfe0ff;--cm-red:#b3372f;--cm-good:#1f7a43;--cm-gold:#94600a;--cm-pa:#1f5fc4;--cm-pb:#b84a2c;--cm-pc:#1f7a43;--cm-pd:#8437a8}\n.cm-gone.cm-gone.cm-gone,.cms-ship,.cms-bar,.cnf-note{display:none!important}\n#cm-old{position:fixed;right:20px;bottom:20px;z-index:1090;display:flex;gap:16px;align-items:center;max-width:470px;padding:14px 18px;border-radius:5px;background:var(--cm-cream);color:var(--cm-ink);box-shadow:0 12px 34px #0009;font-size:14px;line-height:1.4}\n#cm-old p{margin:0}#cm-old b{color:inherit}#cm-old button{padding:6px 16px;border:0;border-radius:3px;background:var(--cm-ink);color:var(--cm-cream);cursor:pointer}\nmain.cm-taken.cm-taken>*:not(.cm-root){display:none!important}\nhtml.cm-own .parallax-mirror,html.cm-own .parallax-container{display:none!important}\n.cm-flag{width:18px;height:12px;border-radius:1.5px;box-shadow:0 0 0 1px #0005;vertical-align:-1px;flex:none}\n.cm-pic{background:var(--cm-panel3);color:transparent;font-size:0}\n.cm-nopic{background:repeating-linear-gradient(135deg,var(--cm-panel2) 0 6px,var(--cm-panel3) 6px 12px)}\n.cm-link{background:none;border:0;padding:0;color:var(--cm-acc);text-decoration:underline;text-underline-offset:2px;cursor:pointer;font:inherit}\n.cm-switch{display:inline-flex;align-items:center;gap:8px;background:none;border:0;padding:3px 0;color:var(--cm-dim);font:inherit;font-size:13px;cursor:pointer;min-width:92px}\n.cm-switch i{position:relative;width:34px;height:18px;border-radius:9px;background:var(--cm-panel3);box-shadow:inset 0 0 0 1px var(--cm-line);flex:none;transition:background .15s}\n.cm-switch i:after{content:\"\";position:absolute;left:3px;top:3px;width:12px;height:12px;border-radius:50%;background:var(--cm-dim);transition:transform .15s}\n.cm-switch[aria-checked=true]{color:var(--cm-text)}\n.cm-switch[aria-checked=true] i{background:var(--cm-good)}\n.cm-switch[aria-checked=true] i:after{transform:translateX(16px);background:#fff}\n#cm-quick{display:inline-block;position:relative;vertical-align:middle;text-align:left;text-transform:none}\n#cm-quick .cm-qbtn{display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 10px;border:1px solid #ffffff26;border-radius:4px;background:#ffffff0d;color:inherit;font-size:12px;cursor:pointer}\n#cm-quick .cm-qbtn:hover,#cm-quick .cm-qbtn[aria-expanded=true]{background:#ffffff1f}\n#cm-quick .cm-qbtn b{font-weight:500;margin-left:2px}\n#cm-quick .cm-qbtn.none .cut{display:none}\n#cm-quick .cm-flag.off{opacity:.62}\n.cm-qmenu{position:absolute;right:0;top:calc(100% + 8px);width:310px;max-height:calc(100vh - 90px);overflow:auto;padding:16px 18px;background:var(--cm-panel);color:var(--cm-text);border:1px solid var(--cm-line);border-radius:6px;box-shadow:0 12px 34px #0008;z-index:1080;font-size:14px;line-height:1.4}\n.cm-qmenu[hidden]{display:none}\n.cm-qmenu h3{margin:0;font-size:16px;color:inherit}\n.cm-qmenu p{margin:4px 0 10px;color:var(--cm-dim);font-size:12.5px}\n.cm-qmenu ul{list-style:none;margin:0 0 8px;padding:0}\n.cm-qmenu li{display:flex;align-items:center;gap:10px;padding:5px 0;border-top:1px solid var(--cm-line)}\n.cm-qmenu li b{flex:1;font-weight:500}\n.cm-qmenu .cm-all{display:block;margin-top:12px;padding-top:12px;border-top:1px solid var(--cm-line);color:var(--cm-acc)}\n#cm-bar{display:flex;flex-wrap:wrap;gap:8px 24px;justify-content:space-between;padding:0 0 8px;color:var(--cm-dim);font-size:13px}\n.cm-load,.cm-wish{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}\n.cm-load button{height:28px;padding:0 12px;border:1px solid var(--cm-line);border-radius:3px;background:var(--cm-panel2);color:var(--cm-text);font-size:13px;font-weight:600;cursor:pointer}.cm-load button:hover:not(:disabled){border-color:var(--cm-dim)}.cm-load button:disabled{opacity:.5;cursor:default}\n.cm-spin{display:inline-block;flex:none;width:11px;height:11px;margin-right:7px;border:2px solid var(--cm-line);border-top-color:var(--cm-gold);border-radius:50%;vertical-align:-1px;animation:cm-turn .8s linear infinite}@keyframes cm-turn{to{transform:rotate(1turn)}}\n#cm-bar select,#cm-bar summary{height:28px;padding:0 26px 0 9px;border:1px solid var(--cm-line);border-radius:3px;background:var(--cm-panel2);color:var(--cm-text);font-size:13px;line-height:26px}\n#cm-bar select{padding-right:6px}\n#cm-bar .cm-by{margin-left:14px}\n.cm-drop{position:relative;display:inline-block}\n.cm-drop summary{list-style:none;cursor:pointer;position:relative}\n.cm-drop summary::-webkit-details-marker{display:none}\n.cm-drop summary:after{content:\"\";position:absolute;right:10px;top:9px;width:6px;height:6px;border:solid currentColor;border-width:0 1.500px 1.500px 0;transform:rotate(45deg)}\n.cm-drop>div{position:absolute;right:0;top:32px;z-index:40;width:220px;padding:8px 12px 12px;background:var(--cm-panel);border:1px solid var(--cm-line);border-radius:5px;box-shadow:0 10px 28px #0007;color:var(--cm-text)}\n.cm-drop label{display:flex;align-items:center;gap:8px;margin:0;padding:5px 0;cursor:pointer}\n.cm-drop input{width:16px;height:16px;margin:0;accent-color:#3f78d6}\n.cm-drop>div select{width:100%;margin-top:6px;padding:0 6px!important}\n.cm-sort{display:inline-flex}\n.cm-sort button{height:28px;padding:0 10px;border:1px solid var(--cm-line);margin-left:-1px;background:var(--cm-panel2);color:var(--cm-text);font-size:12.5px;cursor:pointer}\n.cm-sort button:first-child{border-radius:3px 0 0 3px;margin-left:0}.cm-sort button:last-child{border-radius:0 3px 3px 0}\n.cm-sort button i{font-style:normal;font-weight:700}\n.cm-sort button[aria-pressed=true]{background:var(--cm-text);border-color:var(--cm-text);color:var(--cm-ink);font-weight:600}\n[data-bs-theme=light] .cm-sort button[aria-pressed=true]{color:#fff}\n.cm-ta{--cm-t:var(--cm-pa)}.cm-tb{--cm-t:var(--cm-pb)}.cm-tc{--cm-t:var(--cm-pc)}.cm-td{--cm-t:var(--cm-pd)}\n.cm-sort button[class^=cm-t]:not([aria-pressed=true]) i{color:var(--cm-t)}\n.cm-sort button[class^=cm-t][aria-pressed=true]{background:var(--cm-t);border-color:var(--cm-t);color:#14161b}\n.cm-post{display:flex;flex-direction:column;align-items:flex-end;line-height:1.3;font-size:12px;color:var(--cm-dim);font-variant-numeric:tabular-nums}\n.cm-line{display:flex;align-items:baseline;gap:4px;white-space:nowrap;cursor:default}\n.cm-line i{font-style:normal;font-size:10px;font-weight:700;letter-spacing:.02em}\n.cm-line small{font-size:10.5px;opacity:.75}\n.cm-line small.full{color:var(--cm-gold);opacity:1}\n.cm-line[class*=cm-t]{color:var(--cm-t,var(--cm-dim))}\n.cm-line.no span{text-decoration:line-through;opacity:.6}\n.cm-few .col-offer .item-count,.cm-few .mobile-offer-container .item-count{color:var(--cm-gold)!important;font-weight:700}\n.article-row.cm-nopost>*{opacity:.42}\n.article-row.cm-nopost:hover>*{opacity:.85}\n.cm-ver{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 7px 0 3px;margin-right:6px;border-radius:3px;background:color-mix(in srgb,var(--cm-v) 24%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--cm-v) 70%,transparent);color:var(--cm-text);font-size:12px;line-height:1;white-space:nowrap;vertical-align:middle}\n.cm-ver b{font-weight:600}.cm-ver small{font-size:10.5px;opacity:.75}\n.cm-ver img{width:14px;height:20px;object-fit:cover;border-radius:1px}\n.cm-ver.flat{padding-left:7px;height:19px;margin:0 0 0 6px}\n.card-body>.cm-ver.flat{align-self:center;height:22px;margin:8px 0 0}\n.article-row.cm-has>.col-icon{box-shadow:inset 3px 0 0 var(--cm-v)!important}\n.article-row.cm-gold.cm-gold>*{background-color:color-mix(in srgb,var(--cm-gold) 20%,var(--cm-panel))!important;box-shadow:none!important;transition:background-color .25s}\n.article-row.cm-gold.cm-gold>.col-icon,.article-row.cm-gold.cm-gold:not(:has(>.col-icon))>.col-sellerProductInfo{box-shadow:inset 5px 0 0 var(--cm-gold)!important}\n.article-row.cm-flash.cm-flash>*{background-color:color-mix(in srgb,var(--cm-gold) 48%,var(--cm-panel))!important}\n.cm-gold .col-offer{position:relative}\n.cm-take{position:absolute;top:50%;right:calc(100% + 38px);transform:translateY(-50%);padding:3px 11px;border-radius:3px;background:var(--cm-gold);color:#17181c;font-size:13px;font-weight:700;line-height:1.35;white-space:nowrap}\n.cm-gold select[name^=\"amount[\"]{border-color:var(--cm-gold)!important}\n[data-bs-theme=light] .cm-take,[data-bs-theme=light] #cm-best .cm-bbgo:not(.wait){color:#fff}\n#cm-best{margin:0 0 10px;padding:12px 16px;border:1px solid color-mix(in srgb,var(--cm-gold) 55%,transparent);border-left:5px solid var(--cm-gold);border-radius:4px;background:color-mix(in srgb,var(--cm-gold) 8%,var(--cm-panel));color:var(--cm-text);font-size:14px;line-height:1.4}\n#cm-best p{margin:0}#cm-best>div:first-child{display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center;justify-content:space-between}\n#cm-best strong{margin:0 6px;font-family:var(--cm-num);font-size:27px;font-weight:600;line-height:1;color:var(--cm-gold)}#cm-best span{color:var(--cm-dim)}\n#cm-best button{font:inherit;color:inherit;cursor:pointer}\n#cm-best .cm-bbgo{display:flex;flex-direction:column;align-items:flex-start;padding:6px 16px;border:0;border-radius:4px;background:var(--cm-gold);color:#17181c;line-height:1.25;text-align:left;text-decoration:none}\n#cm-best .cm-bbgo small{font-size:12px;opacity:.8}#cm-best .cm-bbgo:hover{filter:brightness(1.08)}#cm-best .cm-bbgo.wait{background:var(--cm-panel3);color:var(--cm-text);filter:none}\n.cm-bbs{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}\n#cm-best .cm-bbs button[data-row]{padding:4px 11px;border:1px solid color-mix(in srgb,var(--cm-gold) 55%,transparent);border-radius:3px;background:transparent}#cm-best .cm-bbs button[data-row]:hover{background:color-mix(in srgb,var(--cm-gold) 18%,transparent)}\n.cm-bbs i{margin-left:5px;font-family:var(--cm-num);font-style:normal;font-weight:600}.cm-bbs em{font-style:normal;font-size:12px;color:var(--cm-dim)}\n.cm-bbf{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-top:10px;font-size:13px}.cm-bbf:empty{display:none}\n#cm-best .cm-bbp{padding:3px 10px;border:1px solid var(--cm-line);border-radius:3px;background:var(--cm-panel2)}#cm-best .cm-bbp[aria-pressed=true]{border-color:var(--cm-gold);box-shadow:inset 0 0 0 1px var(--cm-gold)}#cm-best .cm-bbp small{color:var(--cm-dim)}#cm-best .cm-bbp[class*=cm-t] b{color:var(--cm-t)}\n.cm-bba{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}\n#cm-best .cm-bbq{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding:6px 15px;border:1px solid var(--cm-gold);border-radius:4px;background:transparent;color:var(--cm-text);line-height:1.25;text-align:left;text-decoration:none}#cm-best .cm-bbq small{display:block;font-size:12px;color:var(--cm-dim)}\n#cm-best button.cm-bbq:hover:not(:disabled),#cm-best a.cm-bbq:hover{background:color-mix(in srgb,var(--cm-gold) 18%,transparent)}#cm-best .cm-bbq:disabled{opacity:.55;cursor:default}\n#cm-best div.cm-bbq{flex-direction:row;align-items:center;justify-content:flex-start;gap:10px;border-color:var(--cm-line)}#cm-best .cm-bbq .cm-spin{width:15px;height:15px;margin:0}\n#cm-best .cm-bbq.sure{border-color:transparent;padding-left:4px}.cm-bbq.sure>i{font-style:normal;font-size:20px;line-height:1;color:var(--cm-good)}\n#cm-best .cm-bbq.wait button{align-self:center;padding:3px 12px;border:1px solid var(--cm-line);border-radius:3px;background:var(--cm-panel2)}#cm-best .cm-bbq.wait button:hover{border-color:var(--cm-dim)}\n.cm-bbs .cm-switch{margin-left:auto}\n#cm-best .cm-bbx{margin-top:9px;padding:7px 11px;border-left:4px solid var(--cm-red);background:var(--cm-panel2)}\n#cm-strip{flex:0 0 100%;width:100%;margin:18px 0 4px;color:var(--cm-text)}\n#cm-strip>p{margin:0 0 8px;font-size:14px}#cm-strip>p span{color:var(--cm-dim)}\n.cm-tiles{display:flex;gap:10px;overflow-x:auto;padding-bottom:8px;scrollbar-width:thin}\n.cm-tile{display:flex;gap:10px;flex:0 0 212px;padding:8px;border:1px solid var(--cm-line);border-left:4px solid var(--cm-v);border-radius:4px;background:var(--cm-panel);font-size:13px;line-height:1.35}\n.cm-tile.here{background:var(--cm-panel3)}.cm-tile.only{outline:2px solid var(--cm-v)}\n.cm-tile img{width:74px;height:103px;object-fit:cover;border-radius:4px}\n.cm-tile>div{display:flex;flex-direction:column;align-items:flex-start;min-width:0}\n.cm-tile small,.cm-tile span{color:var(--cm-dim);font-size:12px}\n.cm-tile strong{font-family:var(--cm-num);font-size:19px;font-weight:600;margin-top:2px}\n.cm-tile em,.cm-vt em{font-style:normal;font-size:11.5px;font-weight:600;color:var(--cm-good)}\n.cm-tile button{margin-top:auto;padding:2px 8px;border:1px solid var(--cm-line);border-radius:3px;background:var(--cm-panel2);color:var(--cm-text);font-size:12px;cursor:pointer}\n#cm-note,#cm-note2{padding:9px 12px;color:var(--cm-dim);font-size:13px;text-align:center}\n#cm-note.big{flex:0 0 100%;padding:44px 16px;font-size:15px;color:var(--cm-text)}\n#cm-note button{display:inline-flex;flex-direction:column;margin-left:12px;padding:5px 14px;border:1px solid var(--cm-line);border-radius:3px;background:var(--cm-panel2);color:var(--cm-text);line-height:1.25;cursor:pointer;vertical-align:middle}\n#cm-note button small{color:var(--cm-dim);font-size:11px}\n#cm-steps{margin:0 0 14px;padding:11px 15px;border:1px solid var(--cm-line);border-radius:4px;background:var(--cm-panel);color:var(--cm-text);font-size:13.5px}\n#cm-steps h3{margin:0 0 3px;font-size:15px;color:inherit}#cm-steps p{margin:0}#cm-steps b{color:var(--cm-t)}\n.cm-room{margin:7px 0 0;font-size:12.5px;line-height:1.4;color:var(--cm-dim)}\n#cm-cart{margin:0 0 18px;padding:13px 17px;border:1px solid var(--cm-red);border-left-width:6px;border-radius:4px;background:color-mix(in srgb,var(--cm-red) 13%,transparent);color:var(--cm-text)}\n.cm-warn{display:inline-block;padding:1px 7px;border-radius:3px;background:var(--cm-red);color:#fff;font-size:11.5px;font-weight:700;white-space:nowrap}\n#cm-peek{position:fixed;z-index:2147483000;width:300px;pointer-events:none;border-radius:12px;overflow:hidden;background:var(--cm-panel);box-shadow:0 16px 44px #000a}\n#cm-peek[hidden]{display:none}\n#cm-peek img{display:block;width:300px;height:419px;object-fit:cover}\n#cm-peek p{display:flex;gap:7px;align-items:baseline;margin:0;padding:6px 12px;border-top:3px solid var(--cm-v);color:var(--cm-text);font-size:13px}\n#cm-peek span{margin-left:auto;font-family:var(--cm-num)}\n.cm-finding #AutoCompleteResult,.cm-finding header .autocomplete-results{display:none!important}\n#cm-find{position:fixed;z-index:1075;max-height:calc(100vh - 120px);overflow:auto;border:1px solid var(--cm-line);border-radius:6px;background:var(--cm-panel);color:var(--cm-text);box-shadow:0 18px 50px #000a;font-size:13.5px}\n#cm-find[hidden]{display:none}\n.cm-fr{display:grid;grid-template-columns:minmax(230px,31%) 1fr;gap:12px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--cm-line)}\n.cm-fr:hover,.cm-fr:focus-within{background:var(--cm-panel2)}\n.cm-fn{display:flex;gap:11px;align-items:center;min-width:0;color:var(--cm-text)!important;text-decoration:none!important}\n.cm-fn img{width:43px;height:60px;object-fit:cover;border-radius:3px;flex:none}\n.cm-fn span{min-width:0}.cm-fn i{font-style:normal;color:var(--cm-dim);white-space:nowrap}.cm-fn small{display:block;color:var(--cm-dim)}\n.cm-fv{display:flex;flex-wrap:wrap;gap:5px}\n.cm-fv a{display:grid;grid-template-columns:auto auto;column-gap:7px;align-items:baseline;padding:3px 9px 4px;border:1px solid var(--cm-line);border-left:3px solid var(--cm-v);border-radius:3px;background:var(--cm-panel);color:var(--cm-text)!important;text-decoration:none!important;line-height:1.25}\n.cm-fv a:hover{border-color:var(--cm-v)}\n.cm-fv a b{font-weight:500;color:color-mix(in srgb,var(--cm-v) 65%,var(--cm-text))}.cm-fv a small{color:var(--cm-dim);font-size:11px;text-align:right}\n.cm-fv a strong{grid-column:1/-1;font-family:var(--cm-num);font-size:15.5px;font-weight:600}\n.cm-fv a.near strong{color:var(--cm-good)}\n.cm-fv a.more{border-left-width:1px;align-content:center;color:var(--cm-dim)!important}\n.cm-ff{margin:0;padding:9px 14px;color:var(--cm-dim);font-size:12.5px}\n.cm-wait{padding:26px 14px;text-align:center}\n.cm-root{color:var(--cm-text)}\n#cm-settings,#cm-lists,#cm-editor{--w:1320px;width:min(var(--w),calc(100vw - 48px));margin-left:calc(50% - min(var(--w)/2,50vw - 24px));padding:20px 0 70px;font-size:14px;line-height:1.45;box-sizing:border-box}\n#cm-editor{--w:1560px;padding-top:12px}\nhtml.cm-wide #cm-editor{--w:2280px}html.cm-wide #cm-lists{--w:1840px}\n.cm-ui *,#cm-settings *{box-sizing:border-box}\n.cm-ui h1,.cm-ui h2,.cm-ui h3,.cm-ui p,#cm-settings h1,#cm-settings h2,#cm-settings p{margin:0;color:inherit;text-transform:none}\n.cm-ui b,.cm-ui strong,.cm-ui small,.cm-ui span,#cm-settings b,#cm-settings span{color:inherit}\n.cm-ui a{color:var(--cm-acc);text-decoration:none}.cm-ui a:hover{text-decoration:underline}\n.cm-ui button,.cm-ui input,.cm-ui select,.cm-ui textarea,#cm-settings button,#cm-settings select{font:inherit;color:inherit}\n.cm-ui button:not(:disabled),#cm-settings button:not(:disabled){cursor:pointer}\n.cm-ui button:disabled{opacity:.45}\n.cm-ui :focus-visible,#cm-settings :focus-visible,#cm-quick :focus-visible,#cm-bar :focus-visible,#cm-best :focus-visible{outline:2px solid var(--cm-acc);outline-offset:2px}\n.cm-ui [hidden],#cm-settings [hidden]{display:none!important}\n.cm-dim{color:var(--cm-dim)!important}.cm-n{font-family:var(--cm-num);font-variant-numeric:tabular-nums;font-weight:600}\n.cm-i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.700;stroke-linecap:round;stroke-linejoin:round;flex:none}\n.cm-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.cm-row.end{justify-content:flex-end;margin-top:18px}\n.cm-top{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;flex-wrap:wrap;margin-bottom:20px}\n.cm-top h1{font-family:var(--cm-num);font-size:34px;font-weight:600;line-height:1.05}.cm-top p{color:var(--cm-dim);margin-top:4px}\n.cm-btn{display:inline-flex;flex-direction:column;justify-content:center;align-items:flex-start;min-height:36px;padding:6px 14px;border:1px solid var(--cm-line);border-radius:4px;background:var(--cm-panel2);line-height:1.25;text-align:left}\n.cm-btn:has(svg){flex-direction:row;align-items:center;gap:6px}\n.cm-btn b{font-weight:600}.cm-btn small{font-size:12px;opacity:.8}\n.cm-btn:hover:not(:disabled){border-color:var(--cm-dim);text-decoration:none!important}\n.cm-ui .cm-btn.cream{background:var(--cm-cream);border-color:var(--cm-cream);color:var(--cm-ink)}\n.cm-ui .cm-btn.cream:hover:not(:disabled){background:#fff}\n.cm-ui .cm-btn.blue{background:var(--cm-accbg);border-color:var(--cm-accbg);color:var(--cm-text)}\n.cm-ui .cm-btn.red{background:var(--cm-red);border-color:var(--cm-red);color:#fff}\n.cm-btn.small{min-height:30px;padding:4px 12px;font-size:13px}\n.cm-del{background:none;border:0;padding:4px 8px;color:var(--cm-red)!important}.cm-del:hover:not(:disabled){text-decoration:underline}\n.cm-round{display:inline-grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:50%;background:#10141cdd;color:#fff!important}\n.cm-round:hover:not(:disabled){background:#2c5fb0}\n.cm-msg{display:flex;gap:12px;align-items:baseline;margin:12px 0;padding:10px 15px;border-left:4px solid var(--cm-acc);background:var(--cm-panel2)}\n.cm-msg.bad{border-color:var(--cm-red)}.cm-msg .cm-link{margin-left:auto}\n.cm-work{margin:12px 0;padding:12px 15px;border-left:4px solid var(--cm-cream);background:var(--cm-panel2)}\n.cm-work span{color:var(--cm-dim);font-size:12.5px}\n.cm-prog{height:6px;margin:8px 0;border-radius:3px;background:var(--cm-panel3);overflow:hidden}.cm-prog i{display:block;height:100%;background:var(--cm-cream);transition:width .4s}\n.cm-foot{margin-top:22px!important;color:var(--cm-dim)!important;font-size:13px}\n#cm-back{margin:14px 0 0}\n.cm-decks{display:grid;grid-template-columns:repeat(auto-fill,minmax(370px,1fr));gap:14px}\n.cm-deck{position:relative;display:flex;border:1px solid var(--cm-line);border-radius:8px;background:var(--cm-panel);overflow:hidden;min-height:176px}\n.cm-deck:hover{border-color:var(--cm-dim)}\n.cm-art{flex:0 0 126px;background:var(--cm-panel3)}.cm-art img{display:block;width:126px;height:100%;min-height:176px;object-fit:cover;object-position:50% 0}\n.cm-deck>div{flex:1;display:flex;flex-direction:column;gap:1px;padding:13px 16px;min-width:0}\n.cm-deck h2{font-size:18px;font-weight:600;padding-right:34px;overflow-wrap:anywhere}.cm-ui .cm-deck h2 a{color:var(--cm-text)}\n.cm-deck .cm-row{margin-top:auto;padding-top:10px}\n.cm-deck>.cm-round{position:absolute;right:10px;top:10px;background:var(--cm-panel3);color:var(--cm-text)!important}\n.cm-dots{display:flex;gap:5px;height:12px}.cm-dots i,.cm-chip i{width:11px;height:11px;border-radius:50%;display:inline-block}\n.cm-edit{display:grid;grid-template-columns:minmax(420px,33%) minmax(0,1fr);gap:16px;align-items:start}\n.cm-find{position:sticky;top:104px;display:flex;flex-direction:column;height:calc(100vh - 124px);border:1px solid var(--cm-line);border-radius:8px;background:var(--cm-panel);overflow:hidden}\n.cm-q{display:flex;align-items:center;gap:9px;margin:14px 14px 10px;padding:0 13px;border:1px solid var(--cm-line);border-radius:20px;background:var(--cm-panel2)}\n.cm-q:focus-within{border-color:var(--cm-acc)}\n.cm-q input{flex:1;height:38px;border:0;background:none;outline:0!important;min-width:0}\n#cm-pills{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px}\n.cm-pill{height:30px;padding:0 13px;border:1px solid var(--cm-line);border-radius:15px;background:transparent;font-size:13px}\n.cm-pill:hover:not(:disabled){border-color:var(--cm-dim)}\n.cm-pill.on{background:var(--cm-accbg);border-color:var(--cm-accbg)}.cm-pill[aria-expanded=true]{border-color:var(--cm-acc)}\n.cm-pill b{font-weight:700;margin-left:2px}\n#cm-choices{display:flex;flex-wrap:wrap;gap:6px;align-items:center;max-height:210px;overflow:auto;margin:10px 14px 0;padding:11px;border-radius:6px;background:var(--cm-panel2)}\n#cm-choices>span{width:100%;color:var(--cm-dim);font-size:12.5px}\n.cm-chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--cm-line);border-radius:4px;background:var(--cm-panel);font-size:13px}\n.cm-chip small{opacity:.6}.cm-chip:hover{border-color:var(--cm-dim)}\n.cm-ui .cm-chip.on{background:var(--cm-acc);border-color:var(--cm-acc);color:#10141c}\n.cm-meta{display:flex;justify-content:space-between;align-items:center;margin:11px 14px 8px;color:var(--cm-dim);font-size:13px}\n.cm-meta label{margin:0;color:inherit}\n.cm-ui select{height:30px;padding:0 8px;border:1px solid var(--cm-line);border-radius:4px;background:var(--cm-panel2)}\n#cm-found{flex:1;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px;align-content:start;padding:4px 14px 14px;border-top:1px solid var(--cm-line);scrollbar-width:thin}\n#cm-found>.cm-wait{grid-column:1/-1}\n.cm-hit{position:relative}\n.cm-hit>button:first-child{display:block;width:100%;padding:0;border:0;background:none;border-radius:6px;overflow:hidden;position:relative}\n.cm-hit img{display:block;width:100%;aspect-ratio:251/351;object-fit:cover;border-radius:6px}\n.cm-hit>button:first-child i{position:absolute;inset:0;display:grid;place-items:center;font:600 46px/1 var(--cm-num);color:#fff;background:#0a0e1599;opacity:0;transition:opacity .1s}\n.cm-hit>button:first-child:hover i,.cm-hit>button:first-child:focus-visible i{opacity:1}\n.cm-hit.in img{outline:3px solid var(--cm-acc);outline-offset:-3px}\n.cm-tag{position:absolute;left:5px;bottom:5px;padding:1px 6px;border-radius:3px;background:#10141ce6;color:#fff!important;font:600 13px/1.5 var(--cm-num);pointer-events:none}\n.cm-x{position:absolute;right:5px;bottom:5px;min-width:32px;padding:3px 7px;border-radius:5px;background:#2c5fb0;color:#fff!important;font:600 14px/1.2 var(--cm-num);text-align:center;pointer-events:none}\n.cm-hit .cm-round{position:absolute;left:5px;top:5px;opacity:0}.cm-hit:hover .cm-round,.cm-hit .cm-round:focus-visible{opacity:1}\n#cm-list{border:1px solid var(--cm-line);border-radius:8px;background:var(--cm-panel);min-height:calc(100vh - 124px)}\n#cm-list.busy #cm-mine{opacity:.55;pointer-events:none}\n#cm-head{padding:13px 18px 14px;border-bottom:1px solid var(--cm-line)}\n.cm-bar1{display:flex;align-items:center;gap:14px;flex-wrap:wrap}\n.cm-pick{margin:0}.cm-bar1 select{height:38px;max-width:340px;font-size:18px;font-weight:600;padding:0 10px}\n.cm-worth{margin-left:auto!important;font-size:15px}.cm-worth b{font-size:26px}.cm-worth small{color:var(--cm-dim);font-size:12.5px}\n.cm-bar2{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:13px}.cm-gap{flex:1}\n#cm-stats{display:flex;flex-wrap:wrap;gap:12px 40px;padding:13px 18px;border-bottom:1px solid var(--cm-line);font-size:13px}\n#cm-stats h3{font-size:13px;font-weight:600;margin-bottom:5px}#cm-stats h3 span{color:var(--cm-dim);font-weight:400;margin-left:8px}#cm-stats p b{display:inline-block;min-width:24px;text-align:right;margin-right:4px}\n.cm-curve>div{display:flex;gap:7px;align-items:flex-end;height:78px}.cm-curve span{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;min-width:19px;height:100%;margin:0!important}\n.cm-curve i{width:17px;background:#5b93d8;border-radius:2px 2px 0 0}.cm-curve em{font-style:normal;color:var(--cm-dim);font-size:11.5px}.cm-curve small{font-family:var(--cm-num);font-size:12px}\n#cm-mine{display:grid;grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:34px 20px;padding:36px 24px 30px 18px}\n.cm-card{position:relative;font-size:13px;line-height:1.35}\n.cm-card>h3{position:absolute;left:0;top:-24px;font-size:13px;font-weight:600;white-space:nowrap}.cm-card>h3 span{color:var(--cm-dim);font-weight:400}\n.cm-stack{position:relative;border-radius:8px;margin-bottom:12px}\n.cm-stack img{position:relative;z-index:1;display:block;width:100%;aspect-ratio:251/351;object-fit:cover;border-radius:7px}\n.cm-stack:before,.cm-stack:after{content:\"\";position:absolute;inset:0;border-radius:7px;border:1px solid var(--cm-dim);background:var(--cm-panel2);opacity:.75}\n.cm-stack:before{transform:translate(calc(3px*min(1,var(--n) - 1)),calc(3px*min(1,var(--n) - 1)));z-index:0}\n.cm-stack:after{transform:translate(calc(6px*min(1,max(0,var(--n) - 2))),calc(6px*min(1,max(0,var(--n) - 2))));z-index:-1}\n.cm-card{isolation:isolate}\n.cm-stack .cm-x{right:-5px;bottom:-5px;z-index:2;font-size:15px}\n.cm-hov{position:absolute;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;gap:10px;opacity:0;transition:opacity .1s;pointer-events:none}\n.cm-stack:hover .cm-hov,.cm-stack:focus-within .cm-hov{opacity:1;pointer-events:auto}\n.cm-hov button{width:42px;height:42px;border:0;border-radius:50%;background:#10141ce8;color:#fff!important;font:600 25px/1 var(--cm-num)}.cm-hov button:hover{background:#2c5fb0}\n.cm-stack .cm-round{position:absolute;left:6px;top:6px;z-index:3;opacity:0}.cm-stack:hover .cm-round,.cm-stack .cm-round:focus-visible{opacity:1}\n.cm-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cm-card>p{min-height:19px}.cm-cond{padding:0 5px;border:1px solid var(--cm-line);border-radius:3px}\n.cm-chg{position:absolute;right:-4px;top:-9px;z-index:4;padding:1px 8px;border-radius:3px;background:var(--cm-cream);color:var(--cm-ink);font-style:normal;font-size:11.5px;font-weight:700}\n.cm-near{margin-top:3px;padding:1px 8px;border:1px solid var(--cm-line);border-radius:3px;background:var(--cm-panel2);font-size:11.5px;color:var(--cm-good)!important}\n.cm-card.gone .cm-stack img{opacity:.28;filter:grayscale(1)}.cm-card.gone{--n:1}.cm-card.gone p{color:var(--cm-dim)}.cm-card.gone .cm-near{color:var(--cm-text)!important}\n.cm-none{grid-column:1/-1;display:flex;flex-direction:column;align-items:center;gap:5px;padding:90px 20px;color:var(--cm-dim)}.cm-none b{color:var(--cm-text)}\n.cm-dialog{width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 48px);margin:auto;padding:22px 24px;border:1px solid var(--cm-line);border-radius:8px;background:var(--cm-panel);color:var(--cm-text);font-size:14px;line-height:1.45;overflow:auto}\n.cm-dialog.wide{width:min(1060px,calc(100vw - 32px))}.cm-dialog::backdrop{background:#000a}\n.cm-dialog h2{font-size:21px;font-weight:600}.cm-dialog h2 span{color:var(--cm-dim);font-weight:400}.cm-dialog h3{font-size:15px;margin-bottom:6px}\n.cm-f{display:flex;flex-direction:column;gap:5px;margin:15px 0 5px;font-weight:600}\n.cm-dialog input[type=text],.cm-dialog textarea{width:100%;padding:8px 11px;border:1px solid var(--cm-line);border-radius:4px;background:var(--cm-panel2);font-weight:400}.cm-dialog textarea{font-family:Consolas,monospace;font-size:13px;resize:vertical}\n.cm-vhead{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:14px}\n.cm-any{display:flex;gap:11px;align-items:flex-start;margin:0 0 14px;cursor:pointer}.cm-any input{width:18px;height:18px;margin-top:2px;accent-color:#3f78d6}.cm-any small{display:block;color:var(--cm-dim)}\n.cm-vers{display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:12px}\n.cm-vt{display:flex;flex-direction:column;align-items:flex-start;padding:7px;border:1px solid var(--cm-line);border-top:4px solid var(--cm-v);border-radius:5px;background:var(--cm-panel2);text-align:left}\n.cm-vt:hover{border-color:var(--cm-v)}.cm-vt.on{outline:3px solid var(--cm-acc)}\n.cm-vt img{width:100%;aspect-ratio:251/351;object-fit:cover;border-radius:4px;margin-bottom:6px}.cm-vt small{color:var(--cm-dim)}.cm-vt strong{font-size:18px}\n.cm-opts{display:flex;flex-wrap:wrap;gap:16px 36px;margin-top:18px;padding-top:16px;border-top:1px solid var(--cm-line)}.cm-opts b{display:block;margin-bottom:6px}\n.cm-half{display:grid;grid-template-columns:1fr 1fr;gap:24px}.cm-half p{margin:7px 0 10px}\n.cm-two{display:grid;grid-template-columns:230px minmax(0,1fr);gap:40px;align-items:start}\n.cm-two nav{display:flex;flex-direction:column;position:sticky;top:110px}\n.cm-two nav button{padding:8px 13px;border:0;border-left:3px solid transparent;background:none;text-align:left}\n.cm-two nav button:hover{background:var(--cm-panel2)}.cm-two nav button[aria-current=true]{border-color:var(--cm-acc);background:var(--cm-panel2);font-weight:600}\n.cm-two section{max-width:860px}.cm-two h2{font-size:22px;font-weight:600;padding-bottom:10px;border-bottom:1px solid var(--cm-line)}\n.cm-lead{padding:12px 0;color:var(--cm-dim)!important}\n.cm-set{display:flex;justify-content:space-between;align-items:center;gap:30px;padding:15px 0;border-bottom:1px solid var(--cm-line)}\n.cm-set>div{max-width:620px}.cm-set b{font-weight:600}.cm-set label{margin:0}.cm-set p{color:var(--cm-dim);font-size:13px;margin-top:2px}.cm-set select{height:34px;padding:0 9px;border:1px solid var(--cm-line);border-radius:4px;background:var(--cm-panel2);min-width:190px}\n.cm-langs{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:0 34px;padding-bottom:8px;border-bottom:1px solid var(--cm-line)}\n.cm-langs>div{display:flex;align-items:center;gap:10px;padding:7px 0}.cm-langs b{flex:1;font-weight:500}.cm-fix{white-space:nowrap}\n@media(max-width:1100px){.cm-edit{grid-template-columns:1fr}.cm-find{position:static;height:70vh}.cm-fr{grid-template-columns:1fr}}\n@media(max-width:760px){.cm-two,.cm-half{grid-template-columns:1fr;gap:16px}.cm-two nav{position:static;flex-direction:row;overflow-x:auto}.cm-two nav button{white-space:nowrap}.cm-set{flex-wrap:wrap;gap:8px}#cm-quick .cm-qbtn b{display:none}.cm-decks{grid-template-columns:1fr}#cm-mine{grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:30px 14px}#cm-bar{justify-content:flex-start}}\n@media(max-width:1199px){.cm-take{top:0;right:0;transform:none;padding:0 8px;border-radius:0 0 0 4px;font-size:11px}}\n@media(max-width:575px){#cm-nav-lists,#cm-nav-settings{display:none!important}}\n@media(hover:none){.cm-hov,.cm-stack .cm-round,.cm-hit .cm-round{opacity:1;pointer-events:auto}}\n@media(prefers-reduced-motion:reduce){.cm-spin{animation-duration:3s}.cm-ui *,.cm-switch *{transition:none!important}}\n#cm-shop{margin:14px 0 20px;padding:16px 18px 12px;border:1px solid var(--cm-line);border-left:5px solid var(--cm-cream);border-radius:4px;background:var(--cm-panel);color:var(--cm-text);font-size:14px;line-height:1.4}\n.cm-shtop{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;justify-content:space-between}\n.cm-shtop h2{font-family:var(--cm-num);font-size:23px;font-weight:600;line-height:1.15}.cm-shtop>div>p{color:var(--cm-dim);margin-top:3px}\n.cm-shsum1{display:flex;flex-direction:column;align-items:flex-end;margin-right:8px!important}.cm-shsum1 strong{font-family:var(--cm-num);font-size:25px;font-weight:600;line-height:1.1}.cm-shsum1 small{font-size:12px;color:var(--cm-dim)}\n.cm-shpick{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:12px}.cm-shch{display:flex;align-items:center;gap:6px;margin-left:auto;color:var(--cm-dim)!important;font-size:13px}.cm-shch button{color:var(--cm-text)}.cm-shpick:empty{display:none}\n.cm-shpick button{padding:4px 11px;border:1px solid var(--cm-line);border-radius:3px;background:var(--cm-panel2);font-size:13px}.cm-shpick button[aria-pressed=true]{border-color:var(--cm-cream);box-shadow:inset 0 0 0 1px var(--cm-cream)}\n.cm-shrows:not(:empty){margin-top:12px;border-top:1px solid var(--cm-line)}\n.cm-shrow{display:grid;grid-template-columns:46px minmax(170px,1.2fr) 74px minmax(150px,1.3fr) 104px 170px 74px;gap:4px 14px;align-items:center;padding:7px 4px 7px 9px;border-bottom:1px solid var(--cm-line);border-left:3px solid var(--cm-v)}\n.cm-shrow:hover{background:var(--cm-panel2)}.cm-shrow.none .cm-shname,.cm-shrow.none .cm-shkind,.cm-shrow.none .cm-shprice{opacity:.62}\n.cm-shpic{display:block;width:46px;height:64px;border-radius:3px;background:var(--cm-panel3);overflow:hidden}.cm-shpic img{display:block;width:100%;height:100%;object-fit:cover}\n.cm-shname b{display:block;font-weight:600;overflow-wrap:anywhere}.cm-shname small,.cm-shn small,.cm-shprice small{font-size:12px;color:var(--cm-dim)}.cm-shname small span{margin-left:6px;color:var(--cm-v)}\n.cm-shkind{display:flex;align-items:center;gap:9px}.cm-shlist{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--cm-dim)}.cm-shfor b{color:var(--cm-text);font-weight:700}.cm-shfor i{font-style:normal;color:var(--cm-good)}\n.cm-shprice{text-align:right}.cm-shprice b{display:block;font-family:var(--cm-num);font-size:16px;font-weight:600}.cm-shprice .low{color:var(--cm-good)}.cm-shprice .high{color:var(--cm-red)}\n.cm-shn{display:flex;flex-wrap:wrap;align-items:center;gap:3px 8px}.cm-shn select{width:58px;height:30px;padding:0 6px;border:1px solid var(--cm-line);border-radius:3px;background:var(--cm-panel2)}.cm-shn em{font-style:normal;font-size:12.5px}.cm-shn em.ok{color:var(--cm-good)}.cm-shn em.bad{color:var(--cm-red)}\n.cm-shsum{text-align:right;font-family:var(--cm-num);font-weight:600}\n.cm-shfoot{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px 18px;margin-top:10px;font-size:13px}.cm-shfoot .cm-drop summary{height:28px;padding:0 26px 0 9px;border:1px solid var(--cm-line);border-radius:3px;background:var(--cm-panel2);line-height:26px}\n.cm-wanted{margin-left:8px;padding:1px 7px;border-radius:3px;background:var(--cm-cream);color:var(--cm-ink);font-size:12px;font-weight:600;white-space:nowrap}\n@media(max-width:991px){.cm-shrow{grid-template-columns:46px 1fr 96px}.cm-shrow>:nth-child(n+3){grid-column:2/-1;text-align:left}}");
 const CMO_CSS = "#cmo-root{--text:#e9e6df;--dim:#9ba1ab;--line:#30353f;--panel:#1d2027;--panel2:#272b34;--paper:#f0e8d6;--paper2:#e2d7bf;--ink:#20232a;--inkdim:#665f50;--red:#c2443b;--blue:#2f5f9e;--go:#2f8a4c;--gohi:#37a05a;--amber:#dfa043;--link:#8fb5ff;\n--num:Bahnschrift,\"DIN Alternate\",\"Roboto Condensed\",\"Segoe UI\",sans-serif;\nwidth:min(1560px,calc(100vw - 48px));margin-left:calc(50% - min(780px,50vw - 24px));box-sizing:border-box;color:var(--text);padding:14px 0 70px;font-size:14px;line-height:1.45}\n[data-bs-theme=light] #cmo-root{--text:#23262d;--dim:#5b616c;--line:#d5d9e0;--panel:#f6f7f9;--panel2:#e9ecf1;--link:#1f57c3;--amber:#9a5c06}\n#cmo-root *{box-sizing:border-box}\n#cmo-root h1,#cmo-root h2,#cmo-root h3,#cmo-root p{margin:0;color:inherit;text-transform:none}\n#cmo-root b,#cmo-root strong,#cmo-root small,#cmo-root span,#cmo-root legend,#cmo-root summary{color:inherit}\n#cmo-root a{color:var(--link);text-decoration:none}\n#cmo-root a:hover{text-decoration:underline}\n#cmo-root button,#cmo-root input,#cmo-root select,#cmo-root textarea{font:inherit;color:inherit}\n#cmo-root button{cursor:pointer}\n#cmo-root button:disabled{cursor:default;opacity:.5}\n#cmo-root .o-face:disabled,#cmo-root .o-pick:disabled{opacity:1}\n#cmo-root .o-face:disabled:hover i{opacity:0}\n#cmo-root .o-list .o-plus:disabled{opacity:0}\n#cmo-root :focus-visible{outline:2px solid var(--link);outline-offset:2px}\n#cmo-root [hidden]{display:none!important}\n#cmo-root .o-dim{color:var(--dim)}\n#cmo-root .o-n{font-family:var(--num);font-variant-numeric:tabular-nums}\n#cmo-root .o-btn{display:inline-flex;flex-direction:column;align-items:flex-start;gap:1px;border:1px solid var(--line);background:var(--panel2);padding:8px 16px;border-radius:3px;line-height:1.25;text-align:left}\n#cmo-root .o-btn b{font-weight:600}\n#cmo-root .o-btn small{font-size:12px;opacity:.75}\n#cmo-root .o-btn:hover:not(:disabled){border-color:var(--dim)}\n#cmo-root .o-btn.ink{background:var(--ink);border-color:var(--ink);color:var(--paper)}\n#cmo-root .o-btn.ink:hover:not(:disabled){background:#343944}\n#cmo-root .o-btn.go{background:var(--go);border-color:var(--go);color:#fff}\n#cmo-root .o-btn.go:hover:not(:disabled){background:var(--gohi);border-color:var(--gohi)}\n#cmo-root .o-btn.big{padding:12px 22px}\n#cmo-root .o-btn.big b{font-size:17px}\n#cmo-root .o-btn.line{background:transparent;border-color:currentColor}\n#cmo-root .o-btn.small{padding:5px 12px;font-size:13px}\n#cmo-root .o-link{background:none;border:0;padding:0;color:var(--link);text-decoration:underline;text-underline-offset:2px}\n#cmo-root .o-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}\n#cmo-root .o-top{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap;padding-top:16px;border-top:6px solid;border-image:repeating-linear-gradient(115deg,var(--red) 0 16px,transparent 16px 26px,var(--blue) 26px 42px,transparent 42px 52px) 6}\n#cmo-root .o-top h1{font-family:var(--num);font-size:34px;font-weight:600;letter-spacing:.01em;line-height:1.05}\n#cmo-root .o-top p{color:var(--dim);margin-top:3px}\n#cmo-root .o-rulesbtn{background:none;border:0;padding:4px 0;text-align:right;color:var(--dim);max-width:760px}\n#cmo-root .o-rulesbtn b{color:var(--link);font-weight:600;text-decoration:underline;text-underline-offset:2px;margin-left:8px;white-space:nowrap}\n#cmo-root .o-apply{margin:0 0 14px;padding:12px 14px;border:1px solid var(--line);border-left:4px solid var(--go);background:var(--panel)}\n#cmo-root .o-apply ul{margin:7px 0 11px;padding:0 0 0 18px;max-height:180px;overflow:auto}\n#cmo-root .o-apply li{padding:1px 0}\n#cmo-root .o-idle{opacity:.6;cursor:help}\n#cmo-root .o-rules{margin-top:14px;border:1px solid var(--line);background:var(--panel);padding:18px 20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:18px 28px}\n#cmo-root label{font-weight:400;margin:0;color:inherit}\n#cmo-root .o-field{display:flex;flex-direction:column;gap:5px;align-items:flex-start}\n#cmo-root .o-field>span,#cmo-root .o-field>label:first-child{font-weight:600}\n#cmo-root .o-field small{color:var(--dim)}\n#cmo-root select,#cmo-root input[type=number],#cmo-root input[type=text],#cmo-root textarea{background:var(--panel2);border:1px solid var(--line);border-radius:3px;padding:6px 9px;max-width:100%}\n#cmo-root input[type=number]{width:84px;-moz-appearance:textfield}\n#cmo-root input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}\n#cmo-root input[type=checkbox],#cmo-root input[type=radio]{accent-color:var(--blue);width:16px;height:16px;margin:0 6px 0 0;vertical-align:-2px}\n#cmo-root .o-chips{display:flex;gap:6px;flex-wrap:wrap}\n#cmo-root .o-chip{border:1px solid var(--line);background:var(--panel2);border-radius:3px;padding:2px 8px;font-size:13px}\n#cmo-root .o-chip:hover{border-color:var(--red)}\n#cmo-root .o-wide{grid-column:1/-1}\n#cmo-root .o-ask{font-size:17px;font-weight:600;margin:24px 0 10px}\n#cmo-root .o-lists{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:12px}\n#cmo-root .o-list{position:relative;display:flex}\n#cmo-root .o-pick{flex:1;display:flex;flex-direction:column;border:2px solid transparent;background:var(--panel);padding:0;text-align:left;overflow:hidden;border-radius:4px;min-width:0}\n#cmo-root .o-pick img{width:100%;height:92px;object-fit:cover;object-position:50% 24%;display:block;background:var(--panel2);filter:saturate(.8) brightness(.8);transition:filter .15s}\n#cmo-root .o-pick span{padding:8px 11px 10px;display:block;min-width:0}\n#cmo-root .o-pick b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}\n#cmo-root .o-pick small{color:var(--dim)}\n#cmo-root .o-pick:hover img,#cmo-root .o-list.on img{filter:none}\n#cmo-root .o-pick:hover:not(:disabled){border-color:var(--line)}\n#cmo-root .o-list.on .o-pick{border-color:var(--paper)}\n[data-bs-theme=light] #cmo-root .o-list.on .o-pick{border-color:var(--ink)}\n#cmo-root .o-plus{position:absolute;right:8px;top:8px;border:0;border-radius:3px;background:var(--paper);color:var(--ink);font-size:12px;font-weight:600;padding:3px 8px;opacity:0;transition:opacity .15s}\n#cmo-root .o-list:hover .o-plus,#cmo-root .o-plus:focus-visible,#cmo-root .o-list.on .o-plus{opacity:1}\n#cmo-root .o-new{border:2px dashed var(--line);background:none;align-items:center;justify-content:center;text-align:center;min-height:150px;padding:12px}\n#cmo-root .o-new span{padding:0}\n#cmo-root .o-paste{margin-top:12px;border:1px solid var(--line);background:var(--panel);padding:18px 20px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px}\n#cmo-root .o-paste textarea{width:100%;min-height:220px;font-family:ui-monospace,Consolas,monospace;font-size:13px;resize:vertical}\n#cmo-root .o-paste input[type=text]{width:min(320px,100%)}\n#cmo-root .o-paste .o-col{display:flex;flex-direction:column;gap:12px;align-items:flex-start}\n#cmo-root .o-read{max-height:200px;overflow:auto;width:100%;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:6px 0;columns:2 200px;font-size:13px}\n#cmo-root .o-read div{break-inside:avoid}\n#cmo-root .o-work{display:grid;grid-template-columns:minmax(0,520px) minmax(0,1fr);gap:30px;margin-top:26px;align-items:start}\n#cmo-root .o-deckhead{display:flex;justify-content:space-between;gap:12px;align-items:baseline;flex-wrap:wrap;margin-bottom:12px}\n#cmo-root .o-deckhead h2{font-size:19px;font-weight:600}\n#cmo-root .o-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:16px 12px}\n#cmo-root .o-card{min-width:0;display:flex;flex-direction:column;gap:5px}\n#cmo-root .o-face{position:relative;border:0;padding:0;background:var(--panel2);border-radius:5px;aspect-ratio:63/88;width:100%;overflow:hidden;display:block}\n#cmo-root .o-face img{width:100%;height:100%;object-fit:cover;display:block}\n#cmo-root .o-face i{position:absolute;inset:auto 0 0;background:rgba(18,20,25,.86);color:#fff;font-style:normal;font-size:12px;padding:5px;text-align:center;opacity:0;transition:opacity .12s}\n#cmo-root .o-face:hover i,#cmo-root .o-face:focus-visible i{opacity:1}\n#cmo-root .o-card.off .o-face img{filter:grayscale(1);opacity:.25}\n#cmo-root .o-card.off .o-name,#cmo-root .o-card.off .o-pay{opacity:.45}\n#cmo-root .o-card.off .o-face i{opacity:1;background:none;inset:40% 0 auto;font-weight:600}\n#cmo-root a.o-name{color:var(--text)}\n#cmo-root .o-name{font-size:12.5px;line-height:1.25;color:var(--text);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.5em}\n#cmo-root .o-step{display:flex;align-items:center;gap:0;border:1px solid var(--line);border-radius:3px;width:100%}\n#cmo-root .o-step button{border:0;background:none;width:30px;height:28px;font-size:17px;line-height:1;color:var(--dim)}\n#cmo-root .o-step button:hover:not(:disabled){color:var(--text);background:var(--panel2)}\n#cmo-root .o-step input{flex:1;min-width:0;width:auto;text-align:center;border:0;background:none;padding:2px 0;font-family:var(--num);font-size:16px}\n#cmo-root .o-pay{font-size:12px;color:var(--dim);min-height:1.45em}\n#cmo-root .o-pay b{font-family:var(--num);font-size:14px;color:var(--text);font-weight:600}\n#cmo-root .o-pay.up b{color:var(--amber)}\n#cmo-root .o-empty{border:2px dashed var(--line);padding:38px 24px;text-align:center;color:var(--dim)}\n#cmo-root .o-paper{color-scheme:light;background:var(--paper);color:var(--ink);padding:22px 26px 20px;position:relative;border-radius:2px;margin-bottom:14px}\n#cmo-root .o-paper:after{content:\"\";position:absolute;left:0;right:0;top:calc(100% - 1px);height:8px;background:linear-gradient(135deg,var(--paper) 5.6px,transparent 6px) 0 0/16px 8px,linear-gradient(225deg,var(--paper) 5.6px,transparent 6px) 0 0/16px 8px}\n#cmo-root .o-paper h2{font-size:24px;font-weight:600;line-height:1.15}\n#cmo-root .o-paper p{max-width:70ch}\n#cmo-root .o-paper .o-dim,#cmo-root .o-paper small{color:var(--inkdim)}\n#cmo-root .o-paper .o-btn small{color:inherit}\n#cmo-root .o-paper .o-link{color:var(--blue)}\n#cmo-root .o-paper .o-btn.line{color:var(--ink)}\n#cmo-root .o-paper .o-btn.line:hover:not(:disabled){background:var(--paper2)}\n#cmo-root .o-slip{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 30px;align-items:start}\n#cmo-root .o-total{font-family:var(--num);font-size:60px;font-weight:600;line-height:.95;letter-spacing:-.01em;font-variant-numeric:tabular-nums}\n#cmo-root .o-total.none{color:var(--paper2)}\n#cmo-root .o-total,#cmo-root .o-packs,#cmo-root .o-fewer{transition:opacity .2s}\n#cmo-root[data-busy=solve] .o-total,#cmo-root[data-busy=solve] .o-packs,#cmo-root[data-busy=solve] .o-fewer{opacity:.4}\n#cmo-root .o-sub{margin-top:8px;font-size:15px}\n#cmo-root .o-say{margin-top:12px;min-height:1.45em}\n#cmo-root .o-bar{height:5px;background:var(--paper2);margin:14px 0 16px;overflow:hidden}\n#cmo-root .o-bar i{display:block;height:100%;background:var(--ink);transition:width .6s}\n#cmo-root .o-chart{display:block;width:300px;max-width:100%}\n#cmo-root .o-chart text{font-family:var(--num);font-size:12px;fill:var(--inkdim)}\n#cmo-root .o-act{margin-top:18px}\n#cmo-root .o-depth{border:0;padding:0;margin:16px 0 0;display:flex;gap:6px 18px;flex-wrap:wrap}\n#cmo-root .o-depth legend{float:left;padding:0;margin:0 4px 0 0;width:auto;font-size:14px;font-weight:400;color:var(--inkdim)}\n#cmo-root .o-note{border-left:4px solid var(--red);background:var(--paper2);padding:9px 13px;margin-top:14px;max-width:none}\n#cmo-root .o-note.ok{border-color:var(--go)}\n#cmo-root .o-note.plain{border-color:var(--inkdim)}\n#cmo-root .o-fewer{display:flex;gap:8px;flex-wrap:wrap;align-items:stretch;margin:22px 0 14px}\n#cmo-root .o-fewer>span{align-self:center;margin-right:6px;color:var(--dim)}\n#cmo-root .o-alt{background:none;border:1px solid var(--line);border-radius:3px;padding:6px 13px;text-align:left;line-height:1.25}\n#cmo-root .o-alt b{display:block;font-family:var(--num);font-size:17px;font-weight:600}\n#cmo-root .o-alt small{color:var(--dim)}\n#cmo-root .o-alt:hover:not(:disabled){border-color:var(--dim)}\n#cmo-root .o-alt[aria-pressed=true]{border-color:var(--paper);box-shadow:inset 0 0 0 1px var(--paper)}\n[data-bs-theme=light] #cmo-root .o-alt[aria-pressed=true]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}\n#cmo-root .o-packs{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:14px}\n#cmo-root .o-pack{background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:15px 16px 13px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px 14px;align-content:start;animation:o-in .3s ease-out}\n@keyframes o-in{from{opacity:0;transform:translateY(8px)}}\n#cmo-root .o-who h3{font-size:17px;font-weight:600;line-height:1.2;overflow-wrap:anywhere}\n#cmo-root .o-who h3 a{color:var(--text)}\n#cmo-root .o-who p{color:var(--dim);font-size:13px;margin-top:2px}\n#cmo-root .o-tag{display:inline-block;border:1px solid var(--amber);color:var(--amber);border-radius:3px;font-size:12px;padding:0 6px;margin-top:5px}\n#cmo-root .o-stamp{--c:#444;position:relative;width:92px;height:66px;color:var(--c);background:var(--paper);display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1;\n-webkit-mask:linear-gradient(#000 0 0) 50%/calc(100% - 8px) calc(100% - 8px) no-repeat,radial-gradient(circle,transparent 2.5px,#000 2.8px) -4.6px -4.125px/9.2px 8.25px;mask:linear-gradient(#000 0 0) 50%/calc(100% - 8px) calc(100% - 8px) no-repeat,radial-gradient(circle,transparent 2.5px,#000 2.8px) -4.6px -4.125px/9.2px 8.25px}\n#cmo-root .o-stamp:before{content:\"\";position:absolute;inset:6px;border:1.5px solid var(--c);opacity:.55}\n#cmo-root .o-stamp b{font-family:var(--num);font-size:23px;font-weight:600}\n#cmo-root .o-stamp span{font-size:10px;letter-spacing:.06em;margin-bottom:3px}\n#cmo-root .o-stamp em{font-style:normal;font-size:10px;margin-top:2px}\n#cmo-root .o-items{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fill,minmax(66px,1fr));gap:10px}\n#cmo-root .o-item{min-width:0;font-size:11.5px;line-height:1.25;color:var(--dim)}\n#cmo-root .o-item span{position:relative;display:block;aspect-ratio:63/88;border-radius:4px;overflow:hidden;background:var(--panel2);margin-bottom:4px;max-width:88px}\n#cmo-root .o-item img{width:100%;height:100%;object-fit:cover;display:block}\n#cmo-root .o-item span b{position:absolute;left:0;top:0;background:var(--paper);color:var(--ink);font-family:var(--num);font-size:15px;font-weight:600;padding:1px 6px 2px;border-radius:0 0 4px 0;line-height:1.15}\n#cmo-root .o-item span i{position:absolute;left:0;right:0;bottom:0;padding:2px 3px;background:var(--v);color:#14161b;font-style:normal;font-size:10.5px;font-weight:700;line-height:1.2;text-align:center;white-space:nowrap;overflow:hidden}\n#cmo-root .o-item strong{display:block;font-family:var(--num);font-size:14px;font-weight:600;color:var(--text)}\n#cmo-root .o-item strong.up{color:var(--amber)}\n#cmo-root .o-item div{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}\n#cmo-root .o-item.bad span{outline:2px solid var(--red);outline-offset:-2px}\n#cmo-root .o-item.bad em{color:#ef8b80;font-style:normal;font-weight:600}\n#cmo-root .o-foot{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding-top:11px;margin-top:auto}\n#cmo-root .o-foot>p{font-size:13px;color:var(--dim)}\n#cmo-root .o-foot>p b{font-family:var(--num);font-size:19px;color:var(--text);font-weight:600;margin-right:7px}\n#cmo-root .o-pack.in{border-color:var(--go)}\n#cmo-root .o-pack.now{border-color:var(--paper)}\n#cmo-root .o-in{color:#7fce98;font-weight:600}\n[data-bs-theme=light] #cmo-root .o-in{color:var(--go)}\n#cmo-root .o-mark{position:absolute;inset:0;pointer-events:none}\n#cmo-root .o-mark svg{width:100%;height:100%;display:block;opacity:.6}\n#cmo-root .o-menu{position:relative}\n#cmo-root .o-menu summary{list-style:none;cursor:pointer;border:1px solid var(--line);border-radius:3px;padding:5px 9px;color:var(--dim);font-size:13px}\n#cmo-root .o-menu summary::-webkit-details-marker{display:none}\n#cmo-root .o-menu[open] summary,#cmo-root .o-menu summary:hover{color:var(--text);border-color:var(--dim)}\n#cmo-root .o-menu>div{position:absolute;right:0;bottom:calc(100% + 6px);z-index:30;background:var(--panel2);border:1px solid var(--line);border-radius:3px;min-width:270px;padding:5px;box-shadow:0 8px 22px rgba(0,0,0,.4)}\n#cmo-root .o-menu>div>*{display:block;width:100%;text-align:left;background:none;border:0;padding:8px 10px;border-radius:2px;color:var(--text);line-height:1.3}\n#cmo-root .o-menu>div>*:hover{background:var(--line);text-decoration:none}\n#cmo-root .o-menu small{display:block;color:var(--dim)}\n#cmo-root .o-how{margin-top:34px;border-top:1px solid var(--line);padding-top:14px;color:var(--dim)}\n#cmo-root .o-how summary{cursor:pointer;color:var(--text);font-weight:600}\n#cmo-root .o-how div{columns:2 420px;column-gap:40px;margin-top:12px}\n#cmo-root .o-how p{break-inside:avoid;margin-bottom:12px;max-width:75ch}\n#cmo-root .o-how b{color:var(--text)}\n@media(max-width:1180px){#cmo-root .o-work,#cmo-root .o-paste{grid-template-columns:minmax(0,1fr)}#cmo-root .o-cards{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:112px;overflow-x:auto;padding-bottom:10px}#cmo-root .o-cards>.o-empty{width:calc(100vw - 60px)}}\n@media(max-width:620px){#cmo-root{width:calc(100vw - 24px);margin-left:calc(50% - 50vw + 12px)}#cmo-root .o-packs{grid-template-columns:minmax(0,1fr)}#cmo-root .o-slip{grid-template-columns:1fr}#cmo-root .o-total{font-size:46px}#cmo-root .o-plus{opacity:1}}\n@media(prefers-reduced-motion:reduce){#cmo-root *{animation:none!important;transition:none!important}}\n#cmo-root a.o-help{display:inline-block;margin-top:9px;text-decoration:none;color:#fff}\n@media(min-width:1700px){html.cm-wide #cmo-root{width:min(2200px,calc(100vw - 48px));margin-left:calc(50% - min(1100px,50vw - 24px))}html.cm-wide #cmo-root .o-work{grid-template-columns:minmax(0,36%) minmax(0,1fr)}}";
 /* The cheapest way to buy n copies of one card, post included: from one seller or a mix of several. Exact, not a guess:
    for every seller the price of 1, 2... n copies (cheapest copies first, plus the letter that fits), then the best
@@ -1704,15 +1739,52 @@ const BEST = (() => {
     out.upTo = Array.from({ length: n + 1 }, (_, j) => Math.min(...best.map(r => (r[j] ? r[j].cost : Infinity))));
     return out;
   }
-  /* Can an offer that is not loaded yet beat this? The list goes by price, so every further card costs at least `price`;
-     post(k, value) is the cheapest letter for k cards from anywhere. */
-  function certain(list, n, price, post) {
-    if (!list.length) return false;
-    const known = list.upTo, unseen = [Infinity];
-    for (let j = 1; j <= n; j++) { unseen[j] = Infinity; for (let k = 1; k <= j; k++) unseen[j] = Math.min(unseen[j], k * price + post(k, k * price) + Math.min(known[j - k], unseen[j - k])); }
-    return unseen[n] >= list[list.length - 1].cost - 0.004;
+  /* Where could something cheaper still be? lands: seller countries that are not read to the end, [{ key, price, tiers }]:
+     every offer from there that is not on the page costs at least `price`. sellers: the ones the plans were made from, with
+     `from` = their country; they can have more copies too, and those would travel in the same letter. Returns the countries
+     that could still beat the plans, the most promising first, with the lowest total they could lead to. None left = the
+     best buy is proven. */
+  function open(list, n, lands, sellers = []) {
+    const now = list.upTo ? list.upTo[n] : Infinity, by = new Map(lands.map(l => [String(l.key), l])), post = (l, k) => { const m = CMO.shipFor(l.tiers, k, k * l.price); return m ? m.price : Infinity; };
+    // the cheapest package of k copies with something unseen in it: a seller nobody has seen yet, or a known one with more copies
+    const parcel = new Map(lands.map(l => [l.key, Array.from({ length: n + 1 }, (_, k) => (k ? k * l.price + post(l, k) : Infinity))])), steps = [];
+    for (const s of sellers) {
+      const l = by.get(String(s.from)), more = l ? [{ id: '?', price: l.price, qty: n, vat: 0 }] : [], x = ladder(l ? Object.assign({}, s, { offers: [...s.offers, ...more] }) : s, n); steps.push(x);
+      if (l) x.forEach((o, k) => { if (o && o.take.has('?')) parcel.get(l.key)[k] = Math.min(parcel.get(l.key)[k], o.cost); });
+    }
+    const any = Array(n + 1).fill(Infinity); any[0] = 0; // the least j copies can cost, whatever is still unseen
+    for (const x of steps) for (let j = n; j >= 1; j--) for (let k = 1; k <= j && k < x.length; k++) if (x[k]) any[j] = Math.min(any[j], any[j - k] + x[k].cost);
+    for (let j = 1; j <= n; j++) for (const c of parcel.values()) for (let k = 1; k <= j; k++) any[j] = Math.min(any[j], any[j - k] + c[k]);
+    return lands.map(l => ({ key: l.key, low: Math.min(...parcel.get(l.key).map((c, k) => (k ? c + any[n - k] : Infinity))) })).filter(x => x.low < now - 0.004).sort((a, b) => a.low - b.low);
   }
-  return { ladder, plans, certain };
+  /* The search for something cheaper: which seller countries to ask next. An answer has the 50 cheapest offers of the countries
+     asked, so several are asked at once as long as they hold at most 40 % of all offers. If one could still beat the plans
+     after that, it is asked again in a smaller group, at last alone. On two fully recorded markets that proved the best buy
+     of 4 copies with 1.5 pages on average and 5 at most. */
+  function hunt(part) { // part(country): how much of all offers it holds
+    const level = new Map(), done = new Set(), cap = new Map(), most = c => (cap.has(c) ? cap.get(c) : 0.4);
+    return {
+      /* post: { country: its shipping steps }, floor: what every offer that is not loaded yet costs at least.
+         -> { open: countries that could still beat the plans, ask: those to ask now, low: the least it could cost then };
+         open without ask = it cannot be told */
+      next(list, n, post, floor, sellers) {
+        const left = open(list, n, Object.keys(post).filter(c => !done.has(c)).map(c => ({ key: c, price: Math.max(floor, level.get(c) || 0), tiers: post[c] })), sellers), can = left.map(x => x.key).filter(c => most(c) > 0);
+        return { open: left.map(x => x.key), ask: CMO.together(can, can.length ? most(can[0]) : 0, part), low: left.length ? left[0].low : Infinity };
+      },
+      // the answer: prices of the offers in the order they came; all = there were no more
+      got(ask, prices, all) {
+        const low = floor(prices) || 0, limit = most(ask[0]);
+        ask.forEach(c => { if (all) done.add(c); else { level.set(c, Math.max(level.get(c) || 0, low)); cap.set(c, ask.length === 1 ? 0 : limit / 3); } });
+      },
+    };
+  }
+  /* A list in order of price, as Cardmarket sends it: what does every further offer cost at least? The order is off by a cent
+     here and there (seen live), so the largest slip is taken off. null = this list is not sorted by price. */
+  function floor(prices) {
+    let top = 0, slip = 0; for (const p of prices) if (isFinite(p)) { slip = Math.max(slip, top - p); top = Math.max(top, p); }
+    return slip > Math.max(0.05, top * 0.1) ? null : Math.max(0, top - slip);
+  }
+  return { ladder, plans, open, floor, hunt };
 })();
 /* Everything about offers on Cardmarket's own pages:
    - card languages that are switched off never show, on any page of any game
@@ -1792,7 +1864,7 @@ const OFFERS = (() => {
     });
   }
   async function decorate(row) {
-    if (!info.has(row)) { info.set(row, readRow(row)); if (!row.dataset.cmOrder) row.dataset.cmOrder = String(seq++); if (S.cards > 1) setTimeout(() => amount(row), 60); }
+    if (!info.has(row)) { info.set(row, readRow(row)); if (!row.dataset.cmOrder && !row.dataset.cmFound) row.dataset.cmOrder = String(seq++); if (S.cards > 1) setTimeout(() => amount(row), 60); }
     const r = info.get(row);
     if (r.to && r.to !== home) { home = r.to; CM.save('cm:home', home); }
     mark(row, r);
@@ -1864,9 +1936,11 @@ const OFFERS = (() => {
   function sort() {
     const list = rows();
     if (!list.length || KIND === 'shop') return;
-    const plain = !S.ship || (!S.sort && S.cards === 1), k = plain ? r => +r.dataset.cmOrder : key;
+    // Cardmarket's own order; what the search found goes where its price belongs
+    const line = own().map(r => [+r.dataset.cmOrder, info.get(r)?.price]).sort((a, b) => a[0] - b[0]), place = r => { if (!r.dataset.cmFound) return +r.dataset.cmOrder; const p = info.get(r).price; let i = -1; line.forEach(([o, q]) => { if (q <= p) i = o; }); return i + 0.5; };
+    const plain = !S.ship || (!S.sort && S.cards === 1), k = plain ? place : key;
     const top = [...gold.keys()], first = r => { const i = top.indexOf(r); return i < 0 ? 99 : i; };
-    const want = list.map(r => [first(r), k(r), +r.dataset.cmOrder, r]).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]).map(x => x[3]);
+    const want = list.map(r => [first(r), k(r), place(r), info.get(r)?.price || 0, r]).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3]).map(x => x[4]);
     if (want.every((r, i) => r === list[i])) return;
     watch.disconnect();
     const end = list[list.length - 1].nextSibling;
@@ -1877,7 +1951,12 @@ const OFFERS = (() => {
     const table = $('#table');
     let el = $('#cm-bar');
     if (!table || !S.ship || KIND === 'shop' || !rows().length || showsPost(rows()[0])) { if (el) el.remove(); return; }
-    if (!el) { el = document.createElement('div'); el.id = 'cm-bar'; table.prepend(el); }
+    if (!el) { el = document.createElement('div'); el.id = 'cm-bar'; el.innerHTML = '<div class="cm-load"></div><div class="cm-wish"></div>'; table.prepend(el); }
+    // loading more, always at hand and not only at the end of the list
+    const n = rows().length, more = moreButton(), mine = busy && busy.what === 'load';
+    CM.put(el.firstElementChild, mine ? `<span role="status"><i class="cm-spin"></i>${esc(busy.text)}</span><button type="button" data-enough>${busy.stop ? 'Stopping…' : 'Stop'}</button>`
+      : `<span>${more ? `${n} offers loaded` : own().length < 300 ? `${n === 1 ? 'The only offer is' : `All ${n} offers are`} here` : `${n} offers loaded. Cardmarket's own list ends at 300`}</span>${more ? `<button type="button" data-load="1" ${busy ? 'disabled' : ''} title="The next 50 of Cardmarket's list, the cheapest cards first">+50 offers</button>${own().length < 250 ? `<button type="button" data-load="9" ${busy ? 'disabled' : ''} title="One step after the other up to 300, more does Cardmarket not show">Load all</button>` : ''}` : ''}`);
+    el = el.lastElementChild;
     const D = dests(), many = D.length > 1, now = S.sort && D.includes(S.sort) ? S.sort : S.sort ? D[0] : 0, open = !!$('details[open]', el);
     const box = (id, name) => `<label><input type="checkbox" data-dest="${id}" ${D.includes(id) ? 'checked' : ''}>${CM.flag(POST.SHORT[id] === 'SLO' ? 'SI' : POST.SHORT[id])}${name}</label>`;
     const top = [...new Set([home || D[0], ...(POST.NEAR[home] || []), ...D])], back = document.activeElement && el.contains(document.activeElement) && document.activeElement.matches('[data-cards]');
@@ -1889,10 +1968,12 @@ const OFFERS = (() => {
   /* ---------- the best buy: as many copies as the bar says for the least money, post included ----------
      Worked out exactly (best.js) from the offers on the page, so sellers, languages, versions and conditions that are hidden
      never count, and it follows every change. Left out are sellers who do not ship there and those outside the EU whose import costs nobody can tell. */
-  let digging = null, gold = new Map(), packs = 0, deal = null; // gold: row -> copies to buy there; packs: number of packages picked by hand
-  const inCart = new Map(), lowest = new Map(); // offers put in the cart from here; cheapest post from anywhere, per country
+  let gold = new Map(), packs = 0, deal = null; // gold: row -> copies to buy there; packs: number of packages picked by hand
+  let busy = null, step = 0, before = null, quiet = false; // busy: offers are being loaded; step: grows with every page the search read; before: what it cost before the search; quiet: the search ended with an error or Stop
+  const inCart = new Map(); // offers put in the cart from here
   const goal = () => (dests().includes(S.sort) ? S.sort : dests()[0]);
   const moreButton = () => { const b = $('#loadMoreButton'); return b && !b.disabled && b.offsetParent !== null ? b : null; };
+  const own = () => rows().filter(r => !r.dataset.cmFound); // Cardmarket's list as it stands on the page; the others were found by the search
   function thaw() { if (deal && !deal.busy) deal = null; } // something was changed: work it out anew, also after filling the cart
   async function plansTo(to) {
     const by = new Map();
@@ -1904,25 +1985,98 @@ const OFFERS = (() => {
     }
     await Promise.all([...by.values()].map(async s => { try { const t = await POST.tiers(s.from, to); s.tiers = s.tracked ? t.tracked : t.all; } catch (e) { /* no post known, no offer */ } }));
     const list = [...by.values()].filter(s => s.tiers && s.tiers.length), out = BEST.plans(list, S.cards);
-    out.copies = CM.sum(list, s => CM.sum(s.offers, o => o.qty));
+    out.copies = CM.sum(list, s => CM.sum(s.offers, o => o.qty)); out.sellers = list;
     return out;
   }
+  const cheapest = d => (d && d.list.length ? d.list[d.list.length - 1].cost : Infinity);
   async function bestBuy() { // -> row -> copies
     if (deal && (deal.busy || deal.done)) return gold;
     if (!S.best || !S.ship || !['card', 'product'].includes(KIND) || !rows().length || showsPost(rows()[0])) { deal = null; return new Map(); }
-    const to = goal(), [list, ...others] = await Promise.all([to, ...dests().filter(d => d !== to)].map(async d => Object.assign(await plansTo(d), { to: d }))), now = { to, list, others, n: S.cards, sure: null, count: rows().length };
-    deal = now;
-    const plan = list.find(p => p.packages === packs) || list[list.length - 1]; if (!plan) return new Map();
-    now.plan = plan;
-    // could an offer that is not loaded yet beat it? The list goes by price, so every further card costs at least the last one
-    const line = rows().map(r => [+r.dataset.cmOrder, info.get(r).price]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
-    if (!moreButton()) now.sure = rows().length < 300;
-    else if (line.every((x, i) => !i || x >= line[i - 1] - 0.005)) {
-      if (!lowest.has(to)) lowest.set(to, POST.table(to).then(t => Object.values(t), () => { lowest.delete(to); return null; }));
-      lowest.get(to).then(t => { if (!t || deal !== now) return; now.sure = BEST.certain(list, S.cards, line[line.length - 1], (k, v) => Math.min(...t.map(x => { const m = CMO.shipFor(x.all, k, v); return m ? m.price : Infinity; }))); panel(); });
-    }
-    return new Map(plan.parts.flatMap(p => [...p.take].map(([id, n]) => [document.getElementById(id), n])).filter(x => x[0]));
+    const at = step, count = rows().length, to = goal(), [list, ...others] = await Promise.all([to, ...dests().filter(d => d !== to)].map(async d => Object.assign(await plansTo(d), { to: d })));
+    const now = deal = { to, list, others, n: S.cards, at, count, state: '', plan: list.find(p => p.packages === packs) || list[list.length - 1] };
+    judge(now);
+    return new Map(!now.plan ? [] : now.plan.parts.flatMap(p => [...p.take].map(([id, n]) => [document.getElementById(id), n])).filter(x => x[0]));
   }
+
+  /* ---------- "Find the cheapest": could an offer that is not on the page beat it? ----------
+     The list goes by the price of the card, so a dearer card with cheaper post can hide far down, and Cardmarket ends the
+     list at 300. But only from some countries: the card there costs at least what the list has reached, plus their post.
+     Those countries are asked for their 50 cheapest offers, a few at once, until none of them could win any more (best.js). */
+  let hunter = null, hunted = '';
+  const hunt = () => { const k = askUrl([]); if (!hunter || hunted !== k) { hunter = BEST.hunt(c => CMO.share(POST.COUNTRIES[c])); hunted = k; } return hunter; }; // other languages or another condition: nothing is known again
+  function askUrl(countries) { // this page with the filter for these countries, and with my languages and condition
+    let u = new URL(location.href); u.hash = '';
+    if (!u.searchParams.has('language') && !EVERY && CM.game() === 'OnePiece') u = new URL(mine(u.href));
+    const cond = Math.min(S.minCond, +u.searchParams.get('minCondition') || 7); if (cond < 7) u.searchParams.set('minCondition', cond);
+    u.searchParams.set('sellerCountry', countries.join(','));
+    return u.href.replace(/%2C/gi, ',');
+  }
+  const tables = new Map(), chosen = (new URLSearchParams(location.search).get('sellerCountry') || '').split(',').map(Number).filter(Boolean); // chosen: only these countries, by Cardmarket's own filter
+  const lands = to => { // what post costs from everywhere to one country
+    if (!tables.has(to)) { const p = POST.table(to).then(t => Object.fromEntries(Object.entries(t).map(([name, x]) => [POST.idOf(name), x.all]))); tables.set(to, p); p.catch(() => tables.delete(to)); }
+    return tables.get(to);
+  };
+  // state: all = every offer is here, best = nothing can beat it, open = some countries still could, limit = they could, but Cardmarket shows no more of their offers
+  async function judge(d) {
+    const list = own().map(r => [+r.dataset.cmOrder, info.get(r).price]).sort((a, b) => a[0] - b[0]).map(x => x[1]), end = !moreButton() && list.length < 300;
+    if (end) d.state = 'all';
+    else {
+      let post; try { post = await lands(d.to); } catch (e) { d.state = 'post'; }
+      if (post) {
+        const no = new Set(rows().map(r => info.get(r)).filter(x => x.customs && !x.vat).map(x => x.from)), from = Object.fromEntries(Object.entries(post).filter(([c]) => !no.has(+c) && (!chosen.length || chosen.includes(+c))));
+        const x = hunt().next(d.list, d.n, from, BEST.floor(list) || 0, d.list.sellers); d.open = x.open; d.ask = x.ask; d.low = x.low; d.state = !x.open.length ? 'best' : x.ask.length ? 'open' : 'limit';
+      }
+    }
+    if (d === deal) { panel(); byItself(); }
+  }
+  const until = async (f, ms) => { for (let t = 0; t < ms && !(busy && busy.stop); t += 120) { if (f()) return true; await CMC.sleep(120); } return !!f(); };
+  const settled = () => until(() => !S.best || (deal && deal.at === step && deal.count === rows().length && deal.state), 20000); // the best buy is worked out with everything that is here
+  const places = l => (l.length < 4 ? words(l.map(c => POST.COUNTRIES[c])) : `${l.slice(0, 2).map(c => POST.COUNTRIES[c]).join(', ')} and ${l.length - 2} more countries`);
+  // rows from another page of the same card join the list; Cardmarket's own functions prepare them like the ones of "Show more"
+  function take(page, ask) {
+    const there = new Set(rows().map(r => r.id)), all = $$('.article-row', page).filter(r => r.id && $('a[href*="/Users/"]', r));
+    hunt().got(ask, all.map(r => readRow(r).price), all.length < 50 || !$('#loadMoreButton', page));
+    const fresh = all.filter(r => !there.has(r.id)).map(r => { const n = document.importNode(r, true); n.dataset.cmFound = '1'; return n; });
+    step++; body.append(...fresh);
+    const forms = fresh.flatMap(r => $$('form[data-ajax-action]', r)); let ready = false;
+    try { fresh.forEach(r => W.Init.init(r)); if (W.initAmountInputEventListeners) W.initAmountInputEventListeners(); ready = forms.every(f => W.jQuery(f).data('ajax-initialized')); } catch (e) { /* see below */ }
+    if (!ready) forms.forEach(f => { const b = $('[type="submit"]', f); if (b) { b.disabled = true; b.title = 'Open the shop of this seller to buy it'; } }); // otherwise a click would leave the page
+    refresh();
+  }
+  async function search() {
+    if (busy || !S.best) return;
+    const me = busy = { what: 'search', stop: false, text: 'Working it out', pages: 0 }, was = cheapest(deal), n = S.cards, to = goal(); let note = '';
+    CMC.begin(); CMC.history.set(CM.load('cmo3:opened', [])); bar(); panel();
+    try {
+      while (me.pages < 15) {
+        await settled(); const d = deal; if (me.stop || !d || d.state !== 'open' || d.busy || d.done) break;
+        me.text = `Asking ${places(d.ask)}`; panel();
+        const page = await CMC.page(askUrl(d.ask)); me.pages++; take(page, d.ask);
+      }
+    } catch (e) { if (e.code !== 'stopped') note = e.message.replace(' Everything found so far is kept.', ''); }
+    CM.save('cmo3:opened', CMC.history.get());
+    quiet = me.stop || !!note; busy = null; if (deal) { deal.said = note; before = { cost: was, n, to, pages: me.pages }; }
+    bar(); panel();
+  }
+  // Special settings, "Find the cheapest by itself": only in a tab somebody looks at, and not when many pages were opened lately
+  let soon = 0;
+  function byItself() {
+    clearTimeout(soon); if (!S.auto || busy || quiet || only || !deal || deal.state !== 'open') return;
+    soon = setTimeout(() => { CMC.history.set(CM.load('cmo3:opened', [])); if (!busy && deal && deal.state === 'open' && !deal.busy && !deal.done && document.visibilityState === 'visible' && CMC.left() > 60) search(); }, 600);
+  }
+  document.addEventListener('visibilitychange', byItself);
+  // "+50 offers" and "Load all": Cardmarket's own "Show more results" button, pressed from up here
+  async function load(steps) {
+    if (busy) return;
+    const me = busy = { what: 'load', stop: false, text: '' }; let note = '';
+    for (let b; steps-- > 0 && !me.stop && (b = moreButton());) {
+      const had = own().length; me.text = `Loading offers ${had + 1} to ${had + 50}…`; bar(); panel(); b.click();
+      if (!await until(() => own().length > had, 20000)) { if (!me.stop) note = 'Cardmarket sent no more offers. Try again in a minute.'; break; }
+      await settled(); if (steps > 0 && moreButton()) await until(() => false, 1200 + Math.random() * 1000);
+    }
+    busy = null; if (deal && note) deal.said = note; bar(); panel(); byItself();
+  }
+
   function paint(next) { // -> the rows where something changed
     const changed = rows().filter(r => (gold.get(r) || 0) !== (next.get(r) || 0)); gold = next;
     rows().forEach(r => {
@@ -1933,41 +2087,38 @@ const OFFERS = (() => {
     });
     return changed;
   }
+  // how sure is it? The search, what it is doing, or what came out
+  function verdict(d) {
+    if (d.done || d.busy) return '';
+    if (busy && busy.what === 'search') return `<div class="cm-bbq wait" role="status"><i class="cm-spin"></i><p><b>${esc(busy.text)}</b><small>${busy.pages ? `${plural(busy.pages, 'page')} read` : 'their 50 cheapest offers'}</small></p><button type="button" data-enough>${busy.stop ? 'Stopping…' : 'Stop'}</button></div>`;
+    const p = only && CAT.loaded && CAT.product(only); if (p) return `<a class="cm-bbq" href="${esc(mine(CAT.link(p)))}"><b>Check this version alone</b><small>opens its own page</small></a>`;
+    const got = before && before.n === d.n && before.to === d.to && before.cost - cheapest(d) > 0.004 ? `${eur(before.cost)} before the search` : '', sure = (small, tip) => `<div class="cm-bbq sure" title="${esc(tip)}"><i>✓</i><p><b>Nothing beats this</b><small>${small}</small></p></div>`;
+    if (d.state === 'all') return d.plan ? sure(`all ${plural(d.count, 'offer')} are on this page`, 'Every offer in your languages and condition is loaded, and no way to buy this many costs less, post included.') : '';
+    if (d.state === 'best') return d.plan ? sure(got || 'on all of Cardmarket, in your languages', 'Every offer that is not on this page costs too much with its post to beat this. In your languages and condition.') : '';
+    if (d.state === 'open') return `<button type="button" class="cm-bbq" data-search ${busy ? 'disabled' : ''} title="Asks these countries for their cheapest offers, a few at once. Usually 1 or 2 more Cardmarket pages, sometimes up to 5."><b>${d.plan ? 'Find the cheapest' : 'Find more copies'}</b><small>${d.plan ? `${plural(d.open.length, 'country', 'countries')} could still beat this` : `${plural(d.open.length, 'country', 'countries')} not asked yet`}</small></button>`;
+    return d.state === 'limit' ? `<div class="cm-bbq"><p><b>Cheapest found${got ? `, ${got}` : ''}</b><small>${d.plan ? `at most ${eur(cheapest(d) - d.low)} less is possible, from ${esc(places(d.open))}` : `${esc(places(d.open))}: Cardmarket does not show every offer`}</small></p></div>` : '';
+  }
   function panel() {
     const at = $('#cm-bar'); let el = $('#cm-best');
     if (!deal || !at || !S.best) { if (el) el.remove(); return; }
     if (!el) { el = document.createElement('section'); el.id = 'cm-best'; el.setAttribute('aria-label', 'Best buy'); at.after(el); }
-    const { to, list, others, plan, n, sure } = deal, where = esc(POST.COUNTRIES[to]), more = moreButton(), seen = `${rows().length} offers`,
-      deeper = digging ? `<span class="cm-bbn" role="status"><i class="cm-spin"></i>${seen} looked at, going on…</span><button type="button" class="cm-bbd" data-enough>${digging.stop ? 'Stopping…' : 'Stop'}</button>` : `<button type="button" class="cm-bbd" data-deeper title="Loads more offers until none of them could be cheaper any more">Keep looking</button>`;
-    if (!plan) { CM.put(el, `<p><b>These offers have only ${plural(list.copies, 'copy', 'copies')} for ${where}, you want ${n}.</b> ${more ? deeper : ''}</p>`); return; }
+    const { to, list, others, plan, n } = deal, where = esc(POST.COUNTRIES[to]), said = deal.said ? `<p class="cm-bbx" role="alert">${esc(deal.said)}</p>` : '';
+    if (!plan) { CM.put(el, `<div><p><b>${deal.state === 'all' ? `Only ${plural(list.copies, 'copy', 'copies')} on sale that can go to ${where}` : `These offers have only ${plural(list.copies, 'copy', 'copies')} for ${where}`}, you want ${n}.</b></p><div class="cm-bba">${verdict(deal)}</div></div>${said}`); return; }
     const from = plural(plan.packages, 'seller'), cost = p => eur(p.cost), last = list[list.length - 1];
     const cards = plan.parts.flatMap(p => [...p.take].map(([id, k], i) => { const x = info.get(document.getElementById(id)) || {}; return `<button type="button" data-row="${esc(id)}" title="${esc(`${k} × ${eur(x.price)}${i ? '' : ` + ${eur(p.post)} post (${p.method.name})`}. Click to see the offer.`)}"><b>${k} ×</b> ${esc(p.seller.name)}${x.cond > 2 ? ` <em>${WORST[x.cond]}</em>` : ''} ${i ? '' : `<i>${eur(p.cost)}</i>`}</button>`; })).join('');
     const button = deal.done ? `<a class="cm-bbgo" href="${CM.site()}/ShoppingCart"><b>Open my cart</b><small>${plural(n, 'card')} from ${from} added</small></a>` : deal.busy ? `<p class="cm-bbgo wait" role="status"><b>${esc(deal.busy)}</b><small>Please wait a moment</small></p>` : `<button type="button" class="cm-bbgo" data-fill><b>Put ${n === 1 ? 'it' : `these ${n}`} in my cart</b><small>from ${from}. Does not pay.</small></button>`;
     const near = list.filter(p => p === plan || p === last || p.cost <= Math.max(last.cost * 1.35, last.cost + 1.5)); // twice the price for one letter less is no choice
     const fewer = near.length > 1 && !deal.done && !deal.busy ? `<span>Fewer packages?</span>${near.slice().reverse().map(p => `<button type="button" class="cm-bbp" data-packs="${p.packages}" aria-pressed="${p === plan}">${plural(p.packages, 'package')} <b>${cost(p)}</b>${p === last ? '' : ` <small>+${eur(p.cost - last.cost)}</small>`}</button>`).join('')}` : '';
     const else1 = !deal.done && !deal.busy ? others.filter(o => o.length).map(o => `<button type="button" class="cm-bbp cm-t${tone(o.to)}" data-sort="${o.to}">sent to ${esc(POST.COUNTRIES[o.to])} <b>${cost(o[o.length - 1])}</b></button>`).join('') : '';
-    CM.put(el, `<div><p>Best buy for ${plural(n, 'card')} <strong>${cost(plan)}</strong> <span>with post to ${where}, from ${from}</span></p>${button}</div><div class="cm-bbs">${cards}</div>
-      ${deal.said ? `<p class="cm-bbx" role="alert">${esc(deal.said)}</p>` : ''}<div class="cm-bbf">${fewer}${else1}${deal.done || deal.busy ? '' : digging ? deeper : sure === null ? '' : sure ? `<span class="cm-bbk">${more ? `${seen} looked at, no offer further down can beat this.` : `All ${seen} looked at.`}</span>` : `<span class="cm-bbn">${seen} looked at. ${more ? 'Something cheaper could still come.' : 'Cardmarket does not show more than these.'}</span>${more ? deeper : ''}`}</div>`);
-  }
-  /* "Keep looking": presses Cardmarket's own "Show more" button, one step after the other and calmly, until no further offer
-     can beat the best buy, the list ends, or Stop. */
-  async function deeper() {
-    if (digging) return;
-    const me = digging = { stop: false, note: '' }, until = async (f, ms) => { for (let t = 0; t < ms && !me.stop; t += 200) { if (f()) return true; await CMC.sleep(200); } return !!f(); };
-    panel();
-    for (let b; !me.stop && (b = moreButton());) {
-      const had = rows().length; b.click();
-      if (!await until(() => rows().length > had, 20000)) { if (!me.stop) me.note = 'Cardmarket sent no more offers. Try again in a minute.'; break; }
-      await until(() => deal && deal.count === rows().length && (deal.sure !== null || !moreButton()), 6000); // worked out with the new ones
-      if (deal && deal.sure) break;
-      await until(() => false, 1300 + Math.random() * 1200);
-    }
-    digging = null; if (deal && me.note) deal.said = me.note; panel();
+    const self = deal.done || deal.busy ? '' : `<button type="button" class="cm-switch" role="switch" aria-checked="${S.auto}" data-auto title="Searches every card page you open right away. Costs 1 or 2 more Cardmarket pages per card, sometimes up to 5."><i></i><span>Find it by itself on every card</span></button>`;
+    CM.put(el, `<div><p>Best buy for ${plural(n, 'card')} <strong>${cost(plan)}</strong> <span>with post to ${where}, from ${from}</span></p><div class="cm-bba">${verdict(deal)}${button}</div></div><div class="cm-bbs">${cards}${self}</div>
+      ${said}<div class="cm-bbf">${fewer}${else1}</div>`);
   }
   /* Puts the gold offers in the Cardmarket cart: the amount box is set and the row's own cart button pressed, one after the
      other. The little number on the cart has to grow each time, otherwise it stops and says so. */
   async function fill() {
     const d = deal; if (!d || d.busy || d.done) return;
+    if (busy) { busy.stop = true; CMC.stop(); }
     const list = [...gold]; let k = 0; d.said = '';
     for (const [row, n] of list) {
       const x = info.get(row), s = $('select[name^="amount["]', row), b = $('.actions-container form[data-ajax-action*="ShoppingCart_Add"] [type="submit"]', row), had = CMC.cartCount(document);
@@ -2080,6 +2231,7 @@ const OFFERS = (() => {
 
   /* ---------- post steps on a seller's page and in the cart ---------- */
   const placeIn = box => { for (const e of $$('[title],[data-bs-original-title],[aria-label],[data-bs-title]', box)) { const t = tip(e), n = t.slice(t.lastIndexOf(':') + 1).trim(); if (t.length < 60 && country.has(n)) return country.get(n); } return 0; };
+  const sellerFrom = () => { const main = $('main'); if (!main) return 0; readCountries(); return placeIn($('.page-title-container', main) || main) || placeIn(main); };
   async function shopSteps() {
     if (KIND !== 'shop' || !S.ship) { $('#cm-steps')?.remove(); return; }
     const main = $('main'), from = placeIn($('.page-title-container', main) || main) || placeIn(main); if (!from) return;
@@ -2133,7 +2285,8 @@ const OFFERS = (() => {
   let runs = 0;
   async function all() {
     if (!body) { products(); cart(); if (/^ShoppingCart/.test(PATH)) cartSteps(); if (['card', 'product'].includes(KIND)) { strip(); nothing(); } return; }
-    const run = ++runs;
+    const run = ++runs, theirs = new Set(own().map(r => r.id));
+    rows().forEach(r => { if (r.dataset.cmFound && theirs.has(r.id)) r.remove(); }); // "Show more" brought an offer the search had found before
     await Promise.all(rows().map(decorate)); if (run !== runs) return;
     const next = await bestBuy(); if (run !== runs) return;
     const changed = paint(next); changed.forEach(amount); await Promise.all(changed.map(decorate)); if (run !== runs) return;
@@ -2165,15 +2318,17 @@ const OFFERS = (() => {
       if (row && body && body.contains(row) && !t._byUs) { row.dataset.cmAmount = t.value; decorate(row); }
     });
     document.addEventListener('click', e => {
-      const b = e.target.closest && e.target.closest('#cm-bar [data-sort],#cm-strip [data-only],#cm-note [data-mine],#cm-best button');
+      const b = e.target.closest && e.target.closest('#cm-bar button,#cm-strip [data-only],#cm-note [data-mine],#cm-best button');
       $$('.cm-drop[open]').forEach(d => { if (!e.composedPath().includes(d)) d.open = false; });
       if (!b) return;
       if (b.dataset.sort !== undefined) CM.set({ sort: +b.dataset.sort });
       else if (b.dataset.packs) { packs = +b.dataset.packs; thaw(); refresh(); }
       else if (b.dataset.row) { const r = document.getElementById(b.dataset.row); if (r) { r.scrollIntoView({ block: 'center', behavior: 'smooth' }); r.classList.add('cm-flash'); setTimeout(() => r.classList.remove('cm-flash'), 1300); } }
       else if (b.dataset.fill !== undefined) fill();
-      else if (b.dataset.deeper !== undefined) deeper();
-      else if (b.dataset.enough !== undefined) { if (digging) digging.stop = true; panel(); }
+      else if (b.dataset.search !== undefined) search();
+      else if (b.dataset.load) load(+b.dataset.load);
+      else if (b.dataset.auto !== undefined) { quiet = false; CM.set({ auto: !S.auto }); }
+      else if (b.dataset.enough !== undefined) { if (busy) { busy.stop = true; CMC.stop(); } bar(); panel(); }
       else if (b.dataset.only) { only = only === +b.dataset.only ? 0 : +b.dataset.only; thaw(); refresh(); }
       else location.href = mine(location.href);
     });
@@ -2182,10 +2337,11 @@ const OFFERS = (() => {
   // the cart button should take as many cards as the bar says
   function amount(r) { const s = $('select[name^="amount["]', r), n = gold.get(r) || Math.min(S.cards, info.get(r)?.qty || 1); if (s && !r.dataset.cmAmount && +s.value !== n && [...s.options].some(o => +o.value === n)) { s._byUs = true; s.value = String(n); s.dispatchEvent(new Event('change', { bubbles: true })); s._byUs = false; } }
   const amounts = () => rows().forEach(amount);
+  CM.on(['auto'], () => { panel(); byItself(); });
   CM.on(['ship', 'best', 'cards', 'dests', 'sort', 'versions', 'strip', 'near', 'noPost', 'minSales', 'minCond', 'asiaSets'], ch => { if (ch.includes('cards') || ch.includes('dests')) packs = 0; thaw(); if (ch.includes('cards')) amounts(); refresh(); });
   CM.on(['hide'], () => { if (missing()) setTimeout(() => { if (missing()) location.replace(mine(location.href)); }, 900); });
   CM.ready(start);
-  return { mine, langOf, refresh };
+  return { mine, langOf, refresh, sellerFrom, dests };
 })();
 /* Own pages inside Cardmarket's frame (optimizer, want lists, special settings), the buttons in the header, and the
    quick language menu on its right side. */
@@ -2268,6 +2424,7 @@ const PAGES = (() => {
       ${sw('askMine', 'Ask Cardmarket for my languages', 'Opens card pages with your languages already chosen, so all 50 offers of the first page are useful. Without it the others are only hidden and a list can look short.')}`],
     post: ['Offers and post', () => `${sw('ship', 'Show post under every price', 'Like Cardmarket does on boosters. The bar above the offers sets for how many cards, to which countries, and what the list is sorted by.')}
       ${sw('best', 'Mark the best buy in gold', 'Works out the cheapest way to get as many copies as the bar says, post included, from one seller or several. Those offers come first in the list.')}
+      ${sw('auto', 'Find the cheapest by itself', 'A list only shows the 50 cheapest cards, but a dearer card with cheaper post can win. "Find the cheapest" in the gold box asks every country that could still beat the best buy. With this on it does so on every card page you look at. Costs 1 or 2 more Cardmarket pages per card, sometimes up to 5.')}
       ${pick('noPost', 'Sellers who do not ship to you', 'Cardmarket marks them with a grey cart. With a second country in the bar they always stay, because they might ship there.', [['show', 'Show them like all others'], ['dim', 'Show them faded'], ['hide', 'Hide them']])}
       ${pick('minSales', 'Sellers without much history', 'Hides offers of sellers with fewer sales than this. New sellers are not bad, only harder to judge.', [[0, 'Show all sellers'], ...[5, 10, 25, 50, 100, 500].map(n => [n, `At least ${n} sales`])])}
       ${pick('minCond', 'Worst condition to show', 'Offers below it are hidden in every list. Your want lists and the optimizer keep their own condition.', COND.map((n, i) => [i, i === 7 ? 'Show every condition' : n]).slice(1).reverse())}`],
@@ -2277,6 +2434,8 @@ const PAGES = (() => {
     search: ['Search', () => `${sw('find', 'Quick card search', 'Type in Cardmarket\'s search box and see cards, all their versions and prices at once, without loading a page. Press / to jump into the box, and Enter for Cardmarket\'s own search.')}`],
     lists: ['Want lists', () => `${sw('lists', 'Want lists in the new look', 'Your lists as decks, with card search on the left and the list on the right. Off: Cardmarket\'s own pages.')}
       ${pick('wantCond', 'New cards need at least this condition', 'For every card you add to a list. You can change it per card.', COND.map((n, i) => [i, n]).slice(1).reverse())}
+      ${sw('shop', 'What does this seller have for me?', 'On every seller\'s page one button checks all your want lists at once and shows every card you want, how many are missing, and the total with post. Instead of Cardmarket\'s filter that takes one list at a time.')}
+      ${sw('shopAuto', 'Check every seller by itself', 'As soon as you open a seller\'s page. Opens one more Cardmarket page per want list, so about 10 seconds.')}
       <div class="cm-set"><div><b>Language of new cards</b><p>Normally English only. A card that only exists in Asian sets gets those languages.</p></div><span class="cm-fix">${CM.flag(1)} English</span></div>
       ${sw('wide', 'Use the whole screen', 'The want list editor and the optimizer get wider on big screens.')}`],
     data: ['Prices and data', () => `<p class="cm-lead">Card pictures, versions and usual prices come from files Cardmarket publishes every night, card details from the official card list. Nothing about you is sent anywhere.</p>
@@ -2427,8 +2586,8 @@ const LISTS = (() => {
   /* ---------- what is known about lists that were opened before ---------- */
   let memory = null;
   const recall = async () => (memory = memory || await big.get('lists').catch(() => null) || {});
-  async function remember(id, name, rows) { const m = await recall(); m[id] = { at: Date.now(), name, items: rows.map(r => ({ code: r.code, name: r.name, n: r.n, langs: r.langs, cond: r.cond, products: r.products, pic: r.pic, meta: r.meta })) }; await big.set('lists', m).catch(() => {}); }
-  const forget = async id => { const m = await recall(); delete m[id]; await big.set('lists', m).catch(() => {}); };
+  async function remember(id, name, rows) { const m = await recall(); m[id] = { at: Date.now(), name, items: rows.map(r => ({ code: r.code, name: r.name, n: r.n, langs: r.langs, cond: r.cond, products: r.products, pic: r.pic, meta: r.meta })) }; await big.set('lists', m).catch(() => {}); const t = CM.load('cm:tiles', null); if (t && !t.tiles.some(x => x.id === String(id))) CM.save('cm:tiles', null); }
+  const forget = async id => { const m = await recall(); delete m[id]; CM.save('cm:tiles', null); await big.set('lists', m).catch(() => {}); };
 
   /* ---------- one job at a time, with progress in plain words ---------- */
   let work = null; // { text, i, n }
@@ -2522,6 +2681,7 @@ const LISTS = (() => {
   function fresh(c, n, products = []) { return { k: `n${++seq}`, want: '', name: c.full, code: c.code, meta: c.meta, n, langs: westOnly(c) ? [1] : [7, 6, 11, 10], cond: S.wantCond, price: 0, products, sets: [], pic: 0, art: '' }; }
   const copyOf = l => l.map(x => Object.assign({}, x, { langs: x.langs.slice(), products: x.products && x.products.slice() }));
   const keyOf = rows => rows.map(r => [r.want, r.n, r.langs.join('.'), r.cond, r.products ? r.products.join('.') : 'some'].join('|')).sort().join(';');
+  const stamp = rows => rows.map(r => [r.want, r.n, r.langs.join('.'), r.cond, (r.sets || []).join('+')].join('|')).sort().join(';'); // the list on Cardmarket a draft belongs to
   const plan = () => CMC.planChanges(E.base, E.items);
   const live = () => E.items.filter(x => x.n > 0);
 
@@ -2533,7 +2693,7 @@ const LISTS = (() => {
   let saveDraft = null;
   function touched() { // after every change
     clearTimeout(saveDraft);
-    const id = E.id; saveDraft = setTimeout(() => { if (E && E.id === id) (plan().pages ? big.set(`draft:${id}`, { at: Date.now(), of: keyOf(E.base), items: E.items }) : big.del(`draft:${id}`)).catch(() => {}); }, 400);
+    const id = E.id; saveDraft = setTimeout(() => { if (E && E.id === id) (plan().pages ? big.set(`draft:${id}`, { at: Date.now(), of: stamp(E.base), items: E.items }) : big.del(`draft:${id}`)).catch(() => {}); }, 400);
     draw();
   }
   function step() { E.past.push(copyOf(E.items)); if (E.past.length > 60) E.past.shift(); }
@@ -2633,7 +2793,7 @@ const LISTS = (() => {
       return [x.k, `<div class="cm-card" style="--n:${Math.min(4, x.n)}">${head}<div class="cm-stack" ${p ? `data-peek="${p.id}"` : ''}><img class="cm-pic" src="${esc(CAT.loaded ? pictureOf(x) : x.art)}" alt="${esc(x.name)}" loading="lazy">
         <div class="cm-hov"><button type="button" data-n="${x.k}" data-by="-1" aria-label="One copy less">−</button><button type="button" data-n="${x.k}" data-by="1" aria-label="One copy more">+</button></div>
         <button type="button" class="cm-round" data-item="${x.k}" title="Versions, language, condition" aria-label="Versions, language and condition of ${esc(short(x.name))}">${ICON.art}</button><b class="cm-x">×${x.n}</b></div>
-        <p class="cm-name" title="${esc(x.name)}">${esc(short(x.name))}</p><p><b class="cm-n">${cost ? eur(cost) : ''}</b>${lab ? ` <span class="cm-ver flat" style="--cm-v:${lab.colour}"><b>${esc(lab.kind)}</b></span>` : x.products === null ? ` <span class="cm-ver flat" title="${esc(x.sets.join(', '))}"><b>some versions</b></span>` : ''}${plainLang ? '' : ` ${x.langs.length ? x.langs.slice(0, 4).map(l => CM.flag(l)).join('') : '<small>any language</small>'}`}${x.cond < 7 ? ` <small class="cm-cond">${CSHORT[x.cond]}+</small>` : ''}</p>
+        <p class="cm-name" title="${esc(x.name)}">${esc(short(x.name))}</p><p><b class="cm-n">${cost ? eur(cost) : ''}</b>${lab ? ` <span class="cm-ver flat" style="--cm-v:${lab.colour}" title="${esc(x.products.map(id => CAT.product(id)).filter(Boolean).map(q => { const l = CAT.label(q); return `${l.kind} (${l.set}${l.v ? ` ${l.v}` : ''})`; }).join(', '))}"><b>${esc(lab.kind)}${x.products.length > 1 ? ` +${x.products.length - 1}` : ''}</b></span>` : x.products === null ? ` <span class="cm-ver flat" title="${esc(x.sets.join(', '))}"><b>some versions</b></span>` : ''}${plainLang ? '' : ` ${x.langs.length ? x.langs.slice(0, 4).map(l => CM.flag(l)).join('') : '<small>any language</small>'}`}${x.cond < 7 ? ` <small class="cm-cond">${CSHORT[x.cond]}+</small>` : ''}</p>
         ${change ? `<em class="cm-chg">${change}</em>` : ''}${near ? `<button type="button" class="cm-near" data-item="${x.k}" title="Click to choose it">${esc(near[0].kind)} ${near[1] > 0.004 ? `+${eur(near[1])}` : 'same price'}</button>` : ''}</div>`];
     }).concat(gone.map(b => [`gone${b.want}`, `<div class="cm-card gone"><div class="cm-stack"><img class="cm-pic" src="${esc(CAT.loaded ? pictureOf(b) : b.art)}" alt="" loading="lazy"></div><p class="cm-name">${esc(short(b.name))}</p><p>removed</p><button type="button" class="cm-near" data-back="${b.want}">Put back ×${b.n}</button></div>`]), items.length || gone.length ? [] : [['none', '<div class="cm-none"><b>This list is empty.</b><span>Click a card on the left to put it here, or import a deck list.</span></div>']]));
   }
@@ -2778,10 +2938,10 @@ const LISTS = (() => {
     });
     draw();
     recall(); remember(E.id, E.name, E.base);
-    CAT.ready().then(() => { E.base.concat(E.items).forEach(x => { const c = cardOf(x); if (c) x.meta = c.meta; }); seek(); draw(); return CAT.details().catch(() => { noDetails = true; draw(); }); }, e => { error = e.message; draw(); });
+    CAT.ready().then(() => { CMC.resolve(E.base); CMC.resolve(E.items); E.base.concat(E.items).forEach(x => { const c = cardOf(x); if (c) x.meta = c.meta; }); seek(); draw(); return CAT.details().catch(() => { noDetails = true; draw(); }); }, e => { error = e.message; draw(); });
     big.get(`draft:${E.id}`).then(d => {
       if (!d || E.past.length || plan().pages) return;
-      if (d.of === keyOf(E.base)) { E.items = copyOf(d.items); note = 'Your changes from last time are back. They are not on Cardmarket yet.'; draw(); } else big.del(`draft:${E.id}`);
+      if (d.of === stamp(E.base)) { E.items = copyOf(d.items); note = 'Your changes from last time are back. They are not on Cardmarket yet.'; draw(); } else big.del(`draft:${E.id}`);
     }).catch(() => {});
   }
   document.addEventListener('keydown', e => {
@@ -2812,6 +2972,183 @@ const LISTS = (() => {
   CM.on(['lists'], () => PAGES.go());
   CM.on(['hide', 'asiaSets', 'near'], () => { if ($('#cm-list') && CAT.loaded) { seek(); draw(); } if ($('#cm-lists')) drawHome(); });
   return { remember, recall, make, fresh, get dirty() { return !!(E && plan().pages); }, _test: { get E() { return E; }, plan } };
+})();
+/* "What does this seller have for you?": on a seller's page all want lists at once, in place of Cardmarket's wants filter
+   that takes one list at a time. That filter is asked for every list, one page each, and the answers come together here:
+   every offer once, which lists want it, how many copies are still missing, and what all of it costs with post.
+   Buying goes through CMC.addPackage, the same way the optimizer fills the cart. */
+const SHOP = (() => {
+  const { $, $$, S, esc, eur, plural, sum, big, keyed, put } = CM;
+  const at = location.pathname.match(/^\/\w+\/OnePiece\/Users\/([^/]+)(\/Offers\/Singles)?\/?$/);
+  if (!at) return {};
+  const seller = decodeURIComponent(at[1]), KEEP = 30 * 60e3, TILES = 20 * 60e3; // results of a shop, and the overview of the lists, are used again that long
+  let st = null; // { at, lists: [{ id, name, items }], hits: [offer + for: [[list, number of the want]]], cart: [{ n, seller, price, code }], done }
+  let work = null, error = '', code = '', only = '', choose = 'all', from = 0, tracked = false; // choose: 'all' = as many as are missing, 'fair' = only at about the usual price, 'none'
+  const amounts = new Map(), marks = new Map(); // by offer: copies chosen by hand; what became of it in the cart
+  const ago = ts => { const m = Math.round((Date.now() - ts) / 60e3); return m < 1 ? 'just now' : `${m} min ago`; };
+
+  /* ---------- my want lists ---------- */
+  const listed = () => { const t = CM.load('cm:tiles', null); return t && Date.now() - t.at < TILES ? t : null; };
+  const changed = (k, l, t) => !k || (k.at < t.at && (k.items.length !== l.wants || sum(k.items, x => x.n) !== l.copies)); // read before, but the list has other numbers now
+  const picked = t => t.tiles.filter(l => l.wants && !S.shopSkip.includes(l.id));
+  async function wants(say) {
+    let t = listed();
+    if (!t) { say('Reading your want lists'); t = { at: Date.now(), tiles: (await CMC.lists(false)).map(({ id, name, wants, copies }) => ({ id, name, wants, copies })) }; CM.save('cm:tiles', t); }
+    const out = [];
+    for (const l of picked(t)) {
+      let k = (await LISTS.recall())[l.id];
+      if (changed(k, l, t)) { say(`Reading ${l.name}`); k = await read(l); }
+      out.push({ id: l.id, name: l.name, items: k.items });
+    }
+    return out;
+  }
+  const read = async l => { await LISTS.remember(l.id, l.name, (await CMC.wantsList(l.id)).rows); return (await LISTS.recall())[l.id]; };
+  const fits = (x, w) => CMC.sameCard(x, w) && !(w.products && w.products.length && x.pid && !w.products.includes(x.pid)) && (!w.langs.length || !x.lang || w.langs.includes(CMC.LANGS[x.lang])) && !(CMC.CONDS[x.cond] > w.cond);
+
+  /* ---------- the check ---------- */
+  async function check() {
+    if (work) return;
+    const me = work = { text: 'Starting', i: 0, n: 1 }; error = code = only = ''; choose = 'all'; amounts.clear(); marks.clear(); st = null;
+    CMC.begin(); CMC.history.set(CM.load('cmo3:opened', []));
+    const say = text => { me.text = text; draw(); };
+    try {
+      const lists = await wants(say), s = st = { at: Date.now(), lists, hits: [], cart: [], through: 0 };
+      me.n = lists.length;
+      if (CMC.cartCount(document) !== 0) { say('Looking at what is in your cart'); s.cart = await CMC.cartList() || []; }
+      for (const [i, l] of lists.entries()) {
+        me.i = i + 1; say(`Looking for ${l.name}`);
+        for (let page = 1, more = true; more && page <= 6; page++) {
+          const r = await CMC.shopPage(seller, l.id, page); more = r.more;
+          // Cardmarket says it fits the list, but the list as it is remembered does not know it: the list was changed
+          if (!l.fresh && r.rows.some(x => !l.items.some(w => fits(x, w)))) { l.items = (await read(l)).items; l.fresh = true; }
+          for (const x of r.rows) { let h = s.hits.find(y => y.id === x.id); if (!h) s.hits.push(h = Object.assign(x, { for: [] })); if (!h.for.some(f => f[0] === l.id)) h.for.push([l.id, l.items.findIndex(w => fits(x, w))]); }
+          draw();
+        }
+        s.through = i + 1;
+      }
+      s.done = true; keep();
+    } catch (e) { if (e.code !== 'stopped') { error = e.message; code = e.code || ''; console.warn('cardmarket script', e); } }
+    finally { CM.save('cmo3:opened', CMC.history.get()); work = null; draw(); }
+  }
+  // the last shops, so going back and forth costs nothing
+  async function keep() { const all = await big.get('shops').catch(() => null) || {}; all[seller] = st; const old = Object.entries(all).filter(([, v]) => Date.now() - v.at < KEEP).sort((a, b) => b[1].at - a[1].at).slice(0, 12); await big.set('shops', Object.fromEntries(old)).catch(() => {}); }
+
+  /* ---------- what to take ----------
+     For every want the cheapest offers that fit it; copies that already lie in the cart count, whoever sells them. */
+  function allot() {
+    const left = new Map(st.hits.map(h => [h.id, h.qty])), take = new Map(), has = new Map(), got = new Map();
+    for (const r of st.cart) if (r.code) has.set(r.code, (has.get(r.code) || 0) + r.n);
+    for (const l of st.lists) l.items.forEach((w, i) => {
+      const hits = st.hits.filter(h => h.for.some(f => f[0] === l.id && f[1] === i)).sort((a, b) => a.price - b.price); if (!hits.length) return;
+      const c = Math.min(w.n, has.get(w.code) || 0); if (c) has.set(w.code, has.get(w.code) - c); got.set(`${l.id}|${i}`, c);
+      let n = w.n - c; for (const h of hits) { const k = Math.min(n, left.get(h.id)); if (k > 0) { take.set(h.id, (take.get(h.id) || 0) + k); left.set(h.id, left.get(h.id) - k); n -= k; } }
+    });
+    const auto = h => (choose === 'none' || (choose === 'fair' && !fair(h)) ? 0 : take.get(h.id) || 0);
+    return { got, take, n: h => (amounts.has(h.id) ? Math.min(amounts.get(h.id), h.qty) : auto(h)) };
+  }
+  const usual = h => { const p = CAT.loaded && CAT.product(h.pid); return p ? CAT.price(p) : 0; }, fair = h => !usual(h) || h.price <= usual(h) * 1.1 + 0.05;
+  let tiers = new Map(); // country the post goes to -> its steps from here
+  function bill(A) { // cards, and the post they add to what is already in the cart from this seller
+    const l = st.hits.map(h => [h, A.n(h)]).filter(x => x[1]), n = sum(l, x => x[1]), v = sum(l, x => x[1] * x[0].price), mine = st.cart.filter(r => r.seller === seller), n0 = sum(mine, r => r.n), v0 = sum(mine, r => r.n * (r.price || 0));
+    const post = [...tiers].map(([to, t]) => { const list = tracked ? t.tracked : t.all, a = CMO.shipFor(list, n0 + n, v0 + v), b = n0 ? CMO.shipFor(list, n0, v0) : null; return a && n ? [to, a.price - (b ? b.price : 0), CMO.shipFor(list, n0 + n + 1, v0 + v), a] : null; }).filter(Boolean);
+    return { n, v, post, n0 };
+  }
+
+  /* ---------- into the cart ---------- */
+  async function fill() {
+    if (work || !st) return;
+    const A = allot(), by = new Map(), all = st.hits.filter(h => A.n(h) > 0), count = sum(all, A.n);
+    for (const h of all) { const l = h.for[0][0]; if (!by.has(l)) by.set(l, []); by.get(l).push([h, A.n(h)]); }
+    if (!count) return;
+    const me = work = { text: `Putting ${plural(count, 'card')} in your cart`, i: 0, n: by.size, cart: true }; error = code = ''; marks.clear();
+    CMC.begin(null, true); CMC.history.set(CM.load('cmo3:opened', [])); draw();
+    const took = r => r.forEach((x, id) => {
+      const h = st.hits.find(y => y.id === id), n = A.n(h), in1 = x.kind === 'added' ? n : x.kind === 'part' ? x.has : 0; marks.set(id, Object.assign({ asked: n }, x));
+      if (in1) { st.cart.push({ n: in1, seller, price: h.price, code: h.code }); h.qty -= in1; h.mine = (h.mine || 0) + in1; }
+      if (x.kind === 'gone') h.qty = 0; if (x.kind === 'fewer') h.qty = x.qty; if (x.price) h.price = x.price;
+      if (x.cart != null) CMC.showTotal(x.cart);
+    });
+    try {
+      for (const [list, l] of by) { me.i++; draw(); took(await CMC.addPackage(seller, list, l.map(([h, n]) => ({ id: h.id, qty: n, price: h.price, have: 0, code: h.code, name: h.name })), null)); }
+    } catch (e) { if (e.done) took(e.done); if (e.code !== 'stopped') { error = e.message; code = e.code || ''; console.warn('cardmarket script', e); } }
+    finally { CM.save('cmo3:opened', CMC.history.get()); work = null; amounts.clear(); keep(); draw(); }
+  }
+
+  /* ---------- drawing ---------- */
+  const SAID = { added: () => 'in your cart', part: x => `only ${x.has} went in`, gone: () => 'sold in the meantime', fewer: x => `only ${x.qty} left`, price: x => `now ${eur(x.price)}, look again`, failed: x => x.msg || 'Cardmarket did not take it', unsure: () => 'look into your cart' };
+  function row(h, A) {
+    const p = CAT.loaded && CAT.product(h.pid), l = p && CAT.label(p), often = usual(h), n = A.n(h), m = marks.get(h.id), name = h.name.replace(CAT.CODE, '').replace(/\s*\(V\.\d+\)\s*$/, '').trim(), lang = CMC.LANGS[h.lang];
+    const lists = h.for.map(([id, i]) => { const x = st.lists.find(y => y.id === id), w = x && x.items[i], c = A.got.get(`${id}|${i}`) || 0; return x ? `<span class="cm-shfor" title="${esc(w ? `${x.name}: ${plural(w.n, 'copy', 'copies')}${c ? `, ${c} already in your cart` : ''}` : x.name)}">${w ? `<b>${w.n - c}</b> for ` : ''}${esc(x.name)}${c ? ` <i>${c >= w.n ? 'all' : c} in your cart</i>` : ''}</span>` : ''; }).join('');
+    const max = Math.min(h.qty, 24), said = m ? `<em class="${m.kind === 'added' ? 'ok' : 'bad'}">${esc((SAID[m.kind] || SAID.failed)(m))}</em>` : h.mine ? '<em class="ok">in your cart</em>' : '';
+    return `<article class="cm-shrow ${n ? '' : 'none'}" style="--cm-v:${l ? l.colour : 'var(--cm-line)'}"><a href="${esc(p ? CAT.link(p) : `${CM.site()}/${h.path}`)}" ${p ? `data-peek="${p.id}"` : ''} class="cm-shpic">${p ? `<img class="cm-pic" src="${CAT.picture(p)}" alt="" loading="lazy">` : ''}</a>
+      <div class="cm-shname"><b>${esc(name)}</b><small>${esc(h.code || '')}${l ? ` <span>${esc(l.kind)}${l.v ? ` ${l.v}` : ''}</span>` : ''}</small></div>
+      <div class="cm-shkind"><span class="article-condition condition-${esc(h.cond.toLowerCase())}"><span class="badge">${esc(h.cond)}</span></span>${lang ? CM.flag(lang) : ''}</div>
+      <div class="cm-shlist">${lists}</div>
+      <div class="cm-shprice"><b>${eur(h.price)}</b>${often ? `<small class="${h.price <= often * 0.9 ? 'low' : !fair(h) ? 'high' : ''}">usually ${eur(often)}</small>` : ''}</div>
+      <div class="cm-shn">${h.qty ? `<select data-n="${h.id}" aria-label="Copies of ${esc(name)}" ${work ? 'disabled' : ''}>${Array.from({ length: max + 1 }, (_, i) => `<option value="${i}" ${i === Math.min(n, max) ? 'selected' : ''}>${i}</option>`).join('')}</select><small>of ${h.qty}</small>` : ''}${said}</div>
+      <div class="cm-shsum">${n ? eur(n * h.price) : ''}</div></article>`;
+  }
+  const url = () => `${CM.site()}/Wants`;
+  function draw() {
+    const main = $('main'); if (!main || !S.shop) { $('#cm-shop')?.remove(); return; }
+    let el = $('#cm-shop');
+    if (!el) { el = document.createElement('section'); el.id = 'cm-shop'; el.className = 'cm-ui'; el.innerHTML = '<div class="cm-shtop"></div><div class="cm-shmsg"></div><div class="cm-shpick"></div><div class="cm-shrows"></div><div class="cm-shfoot"></div>'; ($('.page-title-container', main) || $('#Info', main) || main.firstElementChild).after(el); } // a profile page has only the info box
+    const [top, msg, pick, list, foot] = el.children, A = st && allot(), B = st && bill(A), cards = st ? new Set(st.hits.map(h => h.code || h.name)).size : 0, busy = work && !work.cart;
+    const t = listed(), tiles = t ? t.tiles : $$('#IdWantslist option').filter(o => +o.value).map(o => ({ id: o.value, name: o.textContent.trim(), wants: 1 })), n = t ? picked(t).length : tiles.filter(l => !S.shopSkip.includes(l.id)).length;
+    const secs = Math.max(5, Math.round(CMC.seconds((t ? 0 : 1) + (n || 6) + (CMC.cartCount(document) ? 1 : 0)) / 5) * 5), again = st && st.done;
+    const go = `<button type="button" class="cm-btn ${st && st.hits.length ? '' : 'cream'}" data-sh="check"><b>${again ? 'Check again' : 'Check all my want lists'}</b><small>${n ? `${plural(n, 'list')}, ` : ''}about ${secs} seconds</small></button>`;
+    const head = !st && !work ? `<h2>What does ${esc(seller)} have for you?</h2><p>All your want lists at once, no picking one after the other.</p>`
+      : !st || (!cards && !st.done) ? `<h2>What does ${esc(seller)} have for you?</h2><p>${busy ? 'Nothing found yet.' : 'Stopped before anything was found.'}</p>`
+        : `<h2>${esc(seller)} has ${cards ? `${plural(cards, 'card')} you want` : 'nothing from your want lists right now'}</h2><p>${plural(st.done ? st.lists.length : st.through, 'list')} ${st.done ? `checked ${ago(st.at)}` : `of ${st.lists.length} checked${busy ? ' so far' : ''}`}.${B.n ? ` ${plural(B.n, 'copy', 'copies')} chosen.` : ''}${cards && !B.n && [...A.got.values()].some(Boolean) ? ' Everything you need from here is in your cart.' : ''}</p>`;
+    const post = B ? B.post.map(([to, p, next, m]) => `<small>${B.n0 && p < 0.005 ? 'no extra post' : `${B.n0 ? 'adds' : '+'} ${eur(p)} post`} to ${esc(POST.COUNTRIES[to])}${m.maxCards < 400 ? `, same letter up to ${plural(m.maxCards, 'card')}` : ''}</small>`).join('') : '';
+    const inCart = marks.size && [...marks.values()].some(m => m.kind === 'added' || m.kind === 'part');
+    put(top, `<div>${head}</div><div class="cm-row">${B && B.n ? `<p class="cm-shsum1"><strong>${eur(B.v + (B.post[0] ? B.post[0][1] : 0))}</strong>${post}</p>` : ''}
+      ${busy ? '<button type="button" class="cm-btn" data-sh="stop"><b>Stop</b><small>keeps what is found</small></button>' : work ? '' : `${B && B.n ? `<button type="button" class="cm-btn cream" data-sh="fill"><b>Put ${B.n === 1 ? 'it' : `these ${B.n}`} in my cart</b><small>does not pay</small></button>` : inCart ? `<a class="cm-btn cream" href="${CM.site()}/ShoppingCart"><b>Open my cart</b></a>` : ''}${go}`}</div>`);
+    const help = { check: 'Open the check', login: 'Open Cardmarket to log in' }[code];
+    put(msg, `${work ? `<div class="cm-work" role="status"><b>${esc(work.text)}</b><div class="cm-prog"><i style="width:${Math.round(100 * Math.max(0.05, (work.i - 0.4) / Math.max(1, work.n)))}%"></i></div></div>` : ''}${error ? `<div class="cm-msg bad" role="alert">${esc(error)}${help ? ` <a href="${url()}" target="_blank" rel="noopener">${help}</a>` : ''}</div>` : ''}`);
+    const per = st ? st.lists.map(l => [l, st.hits.filter(h => h.for.some(f => f[0] === l.id)).length]).filter(x => x[1]) : []; if (only && !per.some(x => x[0].id === only)) only = '';
+    const sums = st ? [sum([...A.take.values()], x => x), sum(st.hits.filter(fair), h => A.take.get(h.id) || 0)] : [0, 0];
+    put(pick, (per.length > 1 ? `<button type="button" data-only="" aria-pressed="${!only}">All ${cards}</button>${per.map(([l, k]) => `<button type="button" data-only="${l.id}" aria-pressed="${only === l.id}">${esc(l.name)} <b>${k}</b></button>`).join('')}` : '') + (st && st.hits.length > 1 && sums[0] ? `<span class="cm-shch" role="group" aria-label="Choose">Choose ${[['all', `all ${sums[0]}`, 'As many copies as are missing on your lists'], ['fair', `fair prices ${sums[1]}`, 'Only what costs about the usual price or less'], ['none', 'none', 'Start from nothing']].map(([k, name, tip]) => `<button type="button" data-choose="${k}" title="${tip}" aria-pressed="${choose === k && !amounts.size}">${name}</button>`).join('')}</span>` : ''));
+    keyed(list, st ? st.hits.filter(h => !only || h.for.some(f => f[0] === only)).sort((a, b) => !A.n(a) - !A.n(b) || b.price - a.price || (a.name < b.name ? -1 : 1)).map(h => [h.id, row(h, A)]) : []);
+    put(foot, `<button type="button" class="cm-switch" role="switch" aria-checked="${S.shopAuto}" data-sh="auto" title="Opens a page per want list on every seller you look at"><i></i><span>Check every seller by itself</span></button>${tiles.length > 1 ? `<details class="cm-drop"><summary>${S.shopSkip.some(id => tiles.some(l => l.id === id)) ? `${n} of ${tiles.filter(l => l.wants).length} lists` : 'All lists'}</summary><div>${tiles.filter(l => l.wants).map(l => `<label><input type="checkbox" data-skip="${l.id}" ${S.shopSkip.includes(l.id) ? '' : 'checked'}>${esc(l.name)}</label>`).join('')}</div></details>` : ''}`);
+  }
+
+  /* ---------- the seller's own list below: what of it is wanted, from the lists as they are remembered ---------- */
+  async function mark() {
+    const all = Object.entries(await LISTS.recall()).filter(([id]) => !S.shopSkip.includes(id)); if (!S.shop || !all.length) return;
+    $$('.article-row').forEach(r => {
+      const x = CMC.offerOf(r), a = x && $('a[href*="/Products/"]', r); if (!a || a.parentElement.querySelector('.cm-wanted')) return;
+      const l = all.map(([, k]) => [k.name, k.items.find(w => fits(x, w))]).filter(y => y[1]); if (!l.length) return;
+      const e = document.createElement('span'); e.className = 'cm-wanted'; e.textContent = `you want ${sum(l, y => y[1].n)}`; e.title = l.map(([name, w]) => `${name}: ${plural(w.n, 'copy', 'copies')}`).join('\n'); a.after(e);
+    });
+  }
+
+  async function start() {
+    if (!CM.loggedIn() || !$('main') || $('header a[href*="/Account"]')?.textContent.trim() === seller) return;
+    from = OFFERS.sellerFrom(); tracked = $$('main [title],main [data-bs-original-title]').some(e => /Untracked shipping is not eligible/i.test(e.getAttribute('title') || e.getAttribute('data-bs-original-title') || ''));
+    document.addEventListener('click', e => {
+      const b = e.target.closest && e.target.closest('#cm-shop [data-sh],#cm-shop [data-only],#cm-shop [data-choose]'); if (!b) return;
+      if (b.dataset.only !== undefined) { only = b.dataset.only; draw(); return; }
+      if (b.dataset.choose) { choose = b.dataset.choose; amounts.clear(); draw(); return; }
+      ({ check, fill, stop: () => { CMC.stop(); }, auto: () => { CM.set({ shopAuto: !S.shopAuto }); } })[b.dataset.sh]();
+    });
+    document.addEventListener('change', e => {
+      const n = e.target.closest && e.target.closest('#cm-shop [data-n]'), s = e.target.closest && e.target.closest('#cm-shop [data-skip]');
+      if (n) { amounts.set(n.dataset.n, +n.value); marks.delete(n.dataset.n); draw(); }
+      if (s) CM.set({ shopSkip: s.checked ? S.shopSkip.filter(x => x !== s.dataset.skip) : [...S.shopSkip, s.dataset.skip] });
+    });
+    draw(); await LISTS.recall(); mark();
+    const old = ((await big.get('shops').catch(() => null)) || {})[seller]; if (old && Date.now() - old.at < KEEP && !st && !work) st = old;
+    draw(); post(); CAT.ready().then(() => { draw(); }, () => {});
+    byItself(); document.addEventListener('visibilitychange', byItself);
+  }
+  async function post() { if (!from) return; const out = new Map(); await Promise.all(OFFERS.dests().map(async to => { try { out.set(to, await POST.tiers(from, to)); } catch (e) { /* then without post */ } })); tiers = new Map(OFFERS.dests().filter(d => out.has(d)).map(d => [d, out.get(d)])); draw(); }
+  function byItself() { if (!S.shop || !S.shopAuto || st || work || error || document.visibilityState !== 'visible') return; CMC.history.set(CM.load('cmo3:opened', [])); if (CMC.left() > 60) check(); }
+  CM.on(['shopAuto'], () => { draw(); byItself(); });
+  CM.on(['shop', 'shopSkip', 'hide'], () => { draw(); });
+  CM.on(['dests'], post);
+  CM.ready(() => setTimeout(start, 0));
+  return { check, get state() { return st; } };
 })();
 /* Optimizer v2 page: header button, the #optimizer-v2 view on the Wants page, the search, the cart, rendering. */
 let OPT = null;
@@ -2864,7 +3201,7 @@ const optimizer = () => {
     const langs = c.langs.filter(l => !CMC.off(l)), list = langs.length ? langs : S.settings.anyLang || foreign(c) ? [] : [CMC.LANGS.English];
     const minCond = S.settings.cond ? Math.min(S.settings.cond, c.minCond) : c.minCond;
     // the search knows a card by product, languages and condition, whatever list it is on
-    const filter = `${list.join('.')}/${minCond}`;
+    const filter = `${list.join('.')}/${minCond}${c.products && c.products.length > 1 ? `/${c.products.join('.')}` : ''}`;
     return Object.assign({}, c, { langs: list, minCond, filter, key: `${c.url.split('/').slice(5).join('/')}|${filter}`, lists: [c.list] });
   }
   const pathOf = x => x.key.slice(0, x.key.lastIndexOf('|'));
@@ -2877,7 +3214,7 @@ const optimizer = () => {
     return [...out.values()];
   }
   const copies = cards => sum(cards, c => c.need);
-  const accept = (x, c) => !CMC.off(CMC.LANGS[x.lang]) && (!c.langs.length || !x.lang || c.langs.includes(CMC.LANGS[x.lang])) && !(CMC.CONDS[x.cond] > c.minCond);
+  const accept = (x, c) => !CMC.off(CMC.LANGS[x.lang]) && (!c.langs.length || !x.lang || c.langs.includes(CMC.LANGS[x.lang])) && !(CMC.CONDS[x.cond] > c.minCond) && !(c.products && c.products.length && x.pid && !c.products.includes(x.pid));
 
   /* ---------- shipping prices ---------- */
   const countries = async () => (mem.countries = mem.countries || Object.entries(POST.COUNTRIES).map(([id, name]) => ({ id: +id, name })).sort((a, b) => (a.name < b.name ? -1 : 1)));
@@ -2946,9 +3283,9 @@ const optimizer = () => {
   /* n different cards on k wants lists. The numbers come from replaying real markets (test/search_sim.js); a shop is one
      page per list, so more lists need more pages. */
   const DEPTH = {
-    quick: { name: 'Quick', limit: (n, k) => 14 + 2 * n + 10 * (k - 1), patience: (n, k) => 6 * k, expect: (n, k) => 13 + 2 * n + 10 * (k - 1) },
-    normal: { name: 'Normal', limit: (n, k) => 80 + 2 * n + 30 * (k - 1), patience: (n, k) => Math.round(Math.min(14, 6 + 0.7 * n) * (k > 1 ? 1.5 : 1)), expect: (n, k) => Math.min(75 + 2 * n, 18 + 4 * n) + 20 * (k - 1) },
-    thorough: { name: 'Thorough', limit: (n, k) => 130 + 2 * n + 30 * (k - 1), patience: () => 34, expect: (n, k) => Math.min(125 + 2 * n, 45 + 6 * n) + 20 * (k - 1) },
+    quick: { name: 'Quick', limit: (n, k) => Math.round(12 + 1.5 * n + 10 * (k - 1)), patience: (n, k) => 8 * k, expect: (n, k) => Math.round(12 + 1.5 * n + 10 * (k - 1)) },
+    normal: { name: 'Normal', limit: (n, k) => 64 + 2 * n + 30 * (k - 1), patience: (n, k) => Math.round(Math.min(20, 7 + 1.4 * n) * (k > 1 ? 1.3 : 1)), expect: (n, k) => Math.round(Math.min(12 + 5.6 * n, 52 + 1.7 * n)) + 20 * (k - 1) },
+    thorough: { name: 'Thorough', limit: (n, k) => 100 + 2 * n + 30 * (k - 1), patience: () => 30, expect: (n, k) => 40 + 4 * n + 20 * (k - 1) },
   };
   const depthNow = () => DEPTH[S.settings.depth] || DEPTH.normal, listCount = () => Math.max(1, S.picked.length);
   const FRESH = 45 * 60e3; // prices read longer ago are read again by the next search
@@ -3177,11 +3514,8 @@ const optimizer = () => {
     mem.adding = '';
     if (gen === mem.gen) render();
   }
-  // the cart was filled in a hidden frame, so the total in this page's own header is updated by hand
   function headerTotal(x) {
-    mem.total = x;
-    const w = document.createTreeWalker(cartLink, NodeFilter.SHOW_TEXT);
-    for (let n; (n = w.nextNode());) if (/\d,\d{2}/.test(n.data)) { n.data = n.data.replace(/\d[\d.]*,\d{2}/, num(x)); return; }
+    mem.total = x; CMC.showTotal(x);
   }
 
   /* ---------- wants lists and typed decks ---------- */
@@ -3266,7 +3600,7 @@ const optimizer = () => {
   const put = (el, html) => { if (el && el._html !== html) { el.innerHTML = html; el._html = html; } };
   function picture(c, pid) {
     const real = pid && CAT.loaded && CAT.product(pid); if (real) return `<img class="cm-pic" src="${CAT.picture(real)}" alt="" data-peek="${real.id}" loading="lazy" decoding="async">`;
-    const card = CAT.loaded && (CAT.card(c.code) || CAT.byMeta((CAT.product((String(c.art).match(/\/(\d+)\.(?:jpg|png)/) || [])[1]) || {}).meta)), p = card && (c.mode === 'product' ? CAT.product((String(c.art).match(/\/(\d+)\.(?:jpg|png)/) || [])[1]) : null) || (card ? CAT.face(card) : null);
+    const card = CAT.loaded && (CAT.card(c.code) || CAT.byMeta((CAT.product((String(c.art).match(/\/(\d+)\.(?:jpg|png)/) || [])[1]) || {}).meta)), p = card && (c.mode === 'product' ? CAT.product((String(c.art).match(/\/(\d+)\.(?:jpg|png)/) || [])[1]) : null) || (card && c.products && c.products.length ? CAT.product(c.products[0]) : null) || (card ? CAT.face(card) : null);
     return p ? `<img class="cm-pic" src="${CAT.picture(p)}" alt="" data-peek="${p.id}" loading="lazy" decoding="async">` : c.art ? `<img src="${esc(c.art)}" alt="" loading="lazy" decoding="async">` : '';
   }
   const plain = c => c.name.replace(/\s*\([A-Z]{1,4}\d{0,2}-\d{2,3}[A-Z]?\)/, '').replace(/\s*\(V\.\d+\)$/, '');
@@ -3284,7 +3618,7 @@ const optimizer = () => {
     </div>
     <details class="o-how"><summary>How it works</summary><div>
       <p><b>It looks where the savings are.</b> First one page per card, for a first cart. Then it opens the shops in that cart, because a cheap common rides along for free in a package you already pay for. After every page it works the whole cart out again and picks the next page that can save the most.</p>
-      <p><b>How good is the result?</b> Replayed on two of your decks whose whole market was read, a normal search ended 0,2 to 0,3 % above the best cart possible on average, and 1,2 % at worst. Look further spends 30 more pages on what is left.</p>
+      <p><b>How good is the result?</b> Replayed on two decks whose whole market was read, a normal search ended 0,2 to 0,3 % above the best cart possible on average, and 1,3 % at worst. A quick one 0,7 to 1,9 % in half the time. Look further spends 30 more pages on what is left.</p>
       <p><b>Post</b> comes from Cardmarket's own price table: 4 cards in a 20 g letter, 17 in 50 g, 40 in 100 g, and untracked letters only up to 25 € of cards. The stamp on each package shows the price and whether it is tracked.</p>
       <p><b>Pace.</b> Pages open one after the other, calmly, and at most 200 an hour, to stay on good terms with Cardmarket. If it still asks for a human check, a link to it shows up here and the search goes on afterwards. You can use other tabs meanwhile.</p>
       <p><b>Your cart.</b> Every offer is checked again when it goes into your Cardmarket cart; sold or dearer ones are left out and shown here. The optimizer never pays or checks out.</p>
@@ -3413,7 +3747,7 @@ const optimizer = () => {
     if (!w) return 'Getting ready';
     if (w.what === 'last') return 'Working the cart out to the last cent';
     if (w.what === 'shop') return `Looking in ${esc(w.seller.name)}'s shop${w.seller.country ? ` (${esc(w.seller.country)})` : ''}`;
-    return `${w.deeper ? 'Looking deeper at' : 'Reading the offers for'} ${esc(plain(w.card))}`;
+    const l = w.names || []; return w.deeper ? `Looking for ${esc(plain(w.card))} in ${esc(l.length < 4 ? CM.words(l) : `${l.slice(0, 2).join(', ')} and ${l.length - 2} more countries`)}` : `Reading the offers for ${esc(plain(w.card))}`;
   }
   function renderStep() {
     const s = mem.step;

@@ -200,6 +200,11 @@ const CAT = (() => {
     const l = cards.filter(c => c.code === code).flatMap(c => c.products).filter(p => isAsia(p) === asia && p.v === v), same = l.filter(p => { const s = sets.get(p.set); return slug(s.name) === bare || s.main === bare; });
     return same.length === 1 ? same[0] : l.length === 1 ? l[0] : null;
   }
+  // the versions a want list row names, "Paramount War Version 2" -> its product; null when one of them is not recognised
+  function picked(c, titles) {
+    const out = titles.map(t => { const [, name, v] = t.match(/^(.*?)(?:\s+Versi[oó]ne?\s+(\d+))?$/i), asia = ASIA.test(name), bare = letters(name.replace(/\s*\([^)]*\)\s*$/, '')); return c.products.filter(p => { const s = sets.get(p.set); return s && !!s.asia === asia && letters(s.name) === bare && (!v || p.v === +v); }); });
+    return out.length && out.every(l => l.length === 1) ? [...new Set(out.map(l => l[0].id))] : null;
+  }
   // search: every word has to be somewhere in name, code, type; the best places first
   function search(text, filter, limit = 1e9) {
     const q = text.toLowerCase().replace(/([a-z]{1,4}\d{0,2})-(\d{2,3})/g, '$1$2').split(/[^a-z0-9]+/).filter(Boolean), whole = q.join(' '), out = [];
@@ -228,7 +233,7 @@ const CAT = (() => {
     return { cards: [...got].map(([card, n]) => ({ card, n })), odd };
   }
   const api = { ready, renew, parse, search, learn, price, isAsia, seen, versions, face, cheapest, picture, english, link, slug, label, KINDS, COLOURS, ATTRS, KEYWORDS, RARE, CODE,
-    card: x => byCode.get(x) || byMeta.get(+x), byMeta: id => byMeta.get(+id), fromLink, product: id => products.get(+id), set: id => sets.get(+id), onRenew: f => renewed.push(f),
+    card: x => byCode.get(x) || byMeta.get(+x), byMeta: id => byMeta.get(+id), fromLink, picked, product: id => products.get(+id), set: id => sets.get(+id), onRenew: f => renewed.push(f),
     details, get detailed() { return detailed; }, get cards() { return cards; }, get sets() { return sets; }, get at() { return at; }, get loaded() { return cards.length > 0; } };
 
   // the other file type for a picture that is not there, then a plain card back

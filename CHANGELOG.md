@@ -1,5 +1,20 @@
 # Changelog
 
+## 4.2.0
+- **Find the cheapest**: one click in the gold box looks on all of Cardmarket, not only at the offers on the page. It asks the
+  countries that could still beat the best buy, usually one or two more pages, and says when nothing can beat it any more.
+  What it finds joins the list and can be bought from there. A switch does it by itself on every card you open.
+- **"+50 offers" and "Load all"** stand on top of the list now, with the number of offers loaded.
+- **What does this seller have for you?** On a seller's page all want lists are checked at once: every card you want with
+  version, price, usual price, how many are missing for which list, and the total with post. Into the cart with one click.
+  In the seller's own list, cards you want carry a mark.
+- **Optimizer v2 finds a good cart much earlier.** Small countries are asked apart from the big ones, where a seller with half
+  the deck used to drown among hundreds of offers. After 30 pages a cart is as good as it was after 45 to 50, and "Quick" is
+  worth using now.
+- Fixed: the gold box said nothing about how far it had looked when Cardmarket's order was off by a cent.
+- Several chosen versions of a card are recognised in a want list ("Base +1"), kept when a list is saved as a new one, and the
+  optimizer only buys those.
+
 ## 4.1.1
 - Fixed: card colours, costs and types did not load, so filters and stats in want lists stayed empty.
 - Fixed: the gold offers are really gold now, and "buy 2" no longer covers the price or squeezes the amount box.
