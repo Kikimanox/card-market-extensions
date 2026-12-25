@@ -129,7 +129,7 @@ link above again, or use *Check for userscript updates* in Tampermonkey's menu.
 <a href="https://ko-fi.com/kikimanox"><img src="docs/images/coffee.png" width="600" alt="Buy me a coffee on Ko-fi, if these extensions saved you money on postage or card prices"></a>
 
 Both scripts are free and stay free. If these extensions saved you money on postage or card prices, consider
-[giving me a tip](https://ko-fi.com/kikimanox). You choose the amount, and nobody has to.
+[giving me a tip](https://ko-fi.com/kikimanox).
 
 ## Good to know
 
