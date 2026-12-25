@@ -8,7 +8,8 @@
   <a href="#from-oplaytcg-to-cardmarket">Export for Cardmarket</a> ·
   <a href="#privacy">Privacy</a> ·
   <a href="#disclaimer">Disclaimer</a> ·
-  <a href="CHANGELOG.md">Changelog</a>
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="https://ko-fi.com/kikimanox"><b>Buy me a coffee</b></a>
 </p>
 
 On [Cardmarket](https://www.cardmarket.com/en/OnePiece) the cheapest card is rarely the cheapest buy. The list is sorted by
@@ -122,6 +123,13 @@ The deck is only read, never changed.
 
 **Updates** come by themselves: Tampermonkey looks here for a newer version from time to time. To get one right away, open the
 link above again, or use *Check for userscript updates* in Tampermonkey's menu.
+
+## Buy me a coffee
+
+<a href="https://ko-fi.com/kikimanox"><img src="docs/images/coffee.png" width="600" alt="Buy me a coffee on Ko-fi, if these extensions saved you money on postage or card prices"></a>
+
+Both scripts are free and stay free. If these extensions saved you money on postage or card prices, consider
+[giving me a tip](https://ko-fi.com/kikimanox). You choose the amount, and nobody has to.
 
 ## Good to know
 

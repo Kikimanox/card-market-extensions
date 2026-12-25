@@ -8,6 +8,9 @@
 !/cardmarket-optimizer-v2.user.js
 !/oplaytcg-cardmarket-export.user.js
 !/docs/
+!/.github/
+/.github/*
+!/.github/FUNDING.yml
 !/src/
 !/test/
 /test/*
