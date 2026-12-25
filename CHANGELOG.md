@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.5.1
+- Fixed: after installing, a page could wait forever for the script when the very first one was left too early. Versions, post
+  and best buy only came with a reload.
+- A seller's page says "with 2,10 € post" now. The total always had the post in it, but "+ 2,10 €" read as if it came on top.
+- In windows narrower than 1200 pixels the mark "buy 4" hid behind the cart button, and on a seller's page the sums stuck out of
+  the frame.
+- Long names no longer lose their end in the packages of the optimizer.
+- The README shows it all in pictures.
+
 ## 4.5.0
 - **New script: OPlayTCG: Export for Cardmarket 1.0.0.** Adds "Export for CM" next to "Proxies" in OPlayTCG's deck builder. Set
   how many of each card you are missing, then copy the list or open it on Cardmarket.

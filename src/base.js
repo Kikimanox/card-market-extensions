@@ -16,13 +16,16 @@ const CM = (() => {
   const load = (k, d) => { try { const v = GM_getValue(k); return v === undefined || v === null ? d : v; } catch (e) { return d; } };
   const save = (k, v) => { try { GM_setValue(k, v); } catch (e) { console.warn('cardmarket script: could not save', k, e); } };
   // big things (card catalog, last search) go to the browser's own database: Tampermonkey hands every saved value to every page
-  let dbP = null;
-  const db = () => (dbP = dbP || new Promise((res, rej) => {
+  let dbP = null, silent = 0;
+  /* A page that is left while it sets up the database can keep the next one waiting for good (a very first start, one click too
+     early). So nobody waits longer than a few seconds: the files are loaded afresh then, and a later page tries again. */
+  const within = (ms, f) => new Promise((res, rej) => { const t = setTimeout(() => { silent = Date.now(); rej(new Error('the database does not answer')); }, ms); f(x => { clearTimeout(t); res(x); }, e => { clearTimeout(t); rej(e); }); });
+  const db = () => (dbP = dbP || (Date.now() - silent < 20e3 ? Promise.reject(new Error('the database did not answer')) : within(3000, (res, rej) => {
     const r = indexedDB.open('cm-special', 1);
     r.onupgradeneeded = () => r.result.createObjectStore('kv');
-    r.onsuccess = () => res(r.result); r.onerror = () => { dbP = null; rej(r.error); };
-  }));
-  const ask = (mode, f) => db().then(d => new Promise((res, rej) => { const t = d.transaction('kv', mode), r = f(t.objectStore('kv')); t.oncomplete = () => res(r.result); t.onerror = t.onabort = () => rej(t.error); }));
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  })).catch(e => { dbP = null; throw e; }));
+  const ask = (mode, f) => db().then(d => within(10e3, (res, rej) => { const t = d.transaction('kv', mode), r = f(t.objectStore('kv')); t.oncomplete = () => res(r.result); t.onerror = t.onabort = () => rej(t.error); }));
   const big = { get: k => ask('readonly', s => s.get(k)), set: (k, v) => ask('readwrite', s => s.put(v, k)), del: k => ask('readwrite', s => s.delete(k)) };
   /* The last change before a page is left: the database may not finish in that moment, so the change also goes into the tab's
      own storage, and the next page picks it up from there. null = nothing to keep. */

@@ -129,21 +129,21 @@ const CAT = (() => {
     }
   }
 
-  let P = null;
+  let P = null, kept = null; // kept: the files as they came
   function ready() {
     return (P = P || (async () => {
       let raw = await big.get('catalog').catch(() => null);
       if (!raw || !raw.id) { raw = await download(); big.set('catalog', raw).catch(() => {}); }
-      build(raw, await big.get('details').catch(() => null));
+      kept = raw; build(raw, await big.get('details').catch(() => null));
       if (Date.now() - raw.at > 20 * HOUR && Date.now() - load('cm:tried', 0) > 15 * 60e3) {
         save('cm:tried', Date.now());
-        download().then(async r => { await big.set('catalog', r); build(r, await big.get('details').catch(() => null)); renewed.forEach(f => f()); }).catch(e => console.warn('cardmarket script: prices not renewed', e.message));
+        download().then(async r => { kept = r; await big.set('catalog', r).catch(() => {}); build(r, await big.get('details').catch(() => null)); renewed.forEach(f => f()); }).catch(e => console.warn('cardmarket script: prices not renewed', e.message));
       }
       return api;
     })().catch(e => { P = null; throw new Error(`Cardmarket's price file did not load (${e.message}). Try again in a minute.`); }));
   }
   const renewed = [];
-  async function renew() { const r = await download(); await big.set('catalog', r).catch(() => {}); build(r, await big.get('details').catch(() => null)); P = Promise.resolve(api); renewed.forEach(f => f()); }
+  async function renew() { const r = kept = await download(); await big.set('catalog', r).catch(() => {}); build(r, await big.get('details').catch(() => null)); P = Promise.resolve(api); renewed.forEach(f => f()); }
   // colour, cost, type... for the want lists and the quick search. All packs the first time, later only new ones
   let D = null;
   async function pack(file) { let last; for (const from of PACKS) try { return JSON.parse(await getText(from + file, 30000)); } catch (e) { last = e; } throw last; }
@@ -164,8 +164,8 @@ const CAT = (() => {
         all.set(code, { name: c.name.replace(/\s+/g, ' ').replace(/\|/g, '/'), kind: K[c.category] || '', colours: c.colors.map(x => col[x] || '').join(''), cost: c.cost, power: c.power, counter: c.counter, attrs: c.attributes.map(x => att[x] || '').join(''), types: c.types, rarity: rar[c.rarity] || c.rarity, block: c.block_number, kw: KEYWORDS.map((k, i) => (text.includes(`[${k}]`) ? String.fromCharCode(97 + i) : '')).join('') });
       }
       const lines = [...all].map(([code, c]) => [code, c.name, c.kind, c.colours, c.cost ?? '', c.power ?? '', c.counter || '', c.attrs, c.types.map(number).join(','), c.rarity, c.block || '', c.kw].join('|'));
-      await big.set('details', [[...have, ...packs.map(p => p[0])].join(','), types.join('|'), ...lines].join('\n'));
-      build(await big.get('catalog'), await big.get('details')); renewed.forEach(f => f());
+      const text = [[...have, ...packs.map(p => p[0])].join(','), types.join('|'), ...lines].join('\n');
+      await big.set('details', text).catch(() => {}); build(kept, text); renewed.forEach(f => f());
       return api;
     })().catch(e => { D = null; console.warn('cardmarket script: card details did not load', e.message); throw e; }));
   }

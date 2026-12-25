@@ -119,4 +119,5 @@ Such a check is never clicked or worked around.
 
 ## Storage
 Settings are in Tampermonkey's storage and reach every open tab at once. The card catalog, post prices, the last search and
-drafts of want lists are in the browser's own database (`cm-special`), because Tampermonkey hands its storage to every page.
+drafts of want lists are in the browser's own database (`cm-special`), because Tampermonkey hands its storage to every page. If
+that database does not answer within three seconds, the files are loaded again and the script works without it.
