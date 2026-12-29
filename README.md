@@ -50,7 +50,7 @@ and every offer carries the picture, name and colour of its real version.
 
 ![Four versions of one card: base 0,52 €, alt art 100,88 €, reprint 0,45 €, another alt art 53,03 €](docs/images/versions.png)
 
-- **Post under every price**, for 1 to 8 copies and one or more countries. A small "up to 4" shows where the letter gets dearer.
+- **Post under every price**, for 1 to 10 copies and one or more countries. A small "up to 4" shows where the letter gets dearer.
 - **What sellers write is read.** "Playsets only" means four at once, reserved offers are never chosen, and a minimum order is
   pointed out before you buy.
 

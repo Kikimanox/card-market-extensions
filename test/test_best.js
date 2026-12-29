@@ -25,7 +25,7 @@ function brute(sellers, n) {
 }
 let bad = 0, mixes = 0, sure = 0; const wrong = (...a) => { bad++; console.log('wrong:', ...a); };
 for (let t = 0; t < 600; t++) {
-  const n = 1 + Math.floor(R() * 8), dear = R() < 0.25;
+  const n = 1 + Math.floor(R() * 10), dear = R() < 0.25;
   const sellers = Array.from({ length: 2 + Math.floor(R() * 5) }, (_, i) => { const from = Math.floor(R() * 6), x = T[from]; return { from, tiers: R() < 0.1 ? x.tracked : x.all, offers: Array.from({ length: 1 + Math.floor(R() * 2) }, (_, k) => ({ id: `${i}-${k}`, price: Math.round((dear ? 6 + R() * 9 : 0.02 + R() * 2.5) * 100) / 100, qty: 1 + Math.floor(R() * 4), vat: R() < 0.08 ? 0.22 : 0 })) }; });
   const p = BEST.plans(sellers, n), b = brute(sellers, n), low = Math.min(Infinity, ...Object.values(b)), last = p[p.length - 1];
   if ((last ? last.cost : Infinity) - low > 0.0051 || (!last && low < Infinity)) wrong('total', t, last && last.cost, low);
@@ -49,7 +49,7 @@ if (BEST.floor([0.02, 0.03, 0.02, 0.05, 0.04]) !== 0.04 || BEST.floor([1, 9, 2, 
    the 50 cheapest of the countries asked. In the end it must be the best buy of the whole market. */
 let pages = 0, most = 0, better = 0; const LANDS = [7, 17, 10, 12, 23, 14, 26, 1, 2, 25, 31, 6, 30, 35], weight = [27, 22, 16, 7, 5, 4, 4, 3, 2, 2, 1, 1, 1, 1];
 for (let t = 0; t < 400; t++) {
-  const n = 1 + Math.floor(R() * 8), post = Object.fromEntries(LANDS.map(c => [c, any(T).all])), base = R() < 0.7 ? 0.02 : 2 + R() * 8, market = [], size = 60 + Math.floor(R() * R() * 940);
+  const n = 1 + Math.floor(R() * 10), post = Object.fromEntries(LANDS.map(c => [c, any(T).all])), base = R() < 0.7 ? 0.02 : 2 + R() * 8, market = [], size = 60 + Math.floor(R() * R() * 940);
   while (market.length < size) { let w = R() * 96, c = 0; while ((w -= weight[c]) > 0) c++; const from = LANDS[Math.min(c, 13)], s = `${from}-${Math.floor(R() * size * weight[Math.min(c, 13)] / 70)}`; market.push({ id: String(market.length), seller: s, from, price: Math.round((base + R() * R() * Math.max(0.4, base)) * 100) / 100, qty: 1 + Math.floor(R() * R() * 5), vat: 0 }); }
   market.sort((a, b) => a.price - b.price + (R() - 0.5) * 0.011); // the real order is off by a cent now and then, too
   const group = l => { const by = new Map(); l.forEach(o => { if (!by.has(o.seller)) by.set(o.seller, { from: o.from, tiers: post[o.from], offers: [] }); by.get(o.seller).offers.push(o); }); return [...by.values()]; };
@@ -73,7 +73,7 @@ four.forEach(t => CMO.noteOf(t).lot === 4 || wrong('not seen as sold in fours', 
 /* Sellers who only sell some offers in fours: against every way to buy at least n copies. */
 let fours = 0, extra = 0;
 for (let t = 0; t < 500; t++) {
-  const n = 1 + Math.floor(R() * 8), sellers = Array.from({ length: 1 + Math.floor(R() * 3) }, (_, i) => ({ tiers: any(T).all, offers: Array.from({ length: 1 + Math.floor(R() * 3) }, (_, k) => ({ id: `${i}-${k}`, price: Math.round((0.02 + R() * (R() < 0.3 ? 4 : 0.6)) * 100) / 100, qty: 1 + Math.floor(R() * 9), vat: R() < 0.1 ? 0.22 : 0, lot: R() < 0.5 ? 4 : 1 })) }));
+  const n = 1 + Math.floor(R() * 10), sellers = Array.from({ length: 1 + Math.floor(R() * 3) }, (_, i) => ({ tiers: any(T).all, offers: Array.from({ length: 1 + Math.floor(R() * 3) }, (_, k) => ({ id: `${i}-${k}`, price: Math.round((0.02 + R() * (R() < 0.3 ? 4 : 0.6)) * 100) / 100, qty: 1 + Math.floor(R() * 9), vat: R() < 0.1 ? 0.22 : 0, lot: R() < 0.5 ? 4 : 1 })) }));
   const cost = sellers.map(s => { const out = Array(n + 1).fill(Infinity); out[0] = 0; const go = (i, k, v, w) => { if (k > n + 6) return; if (i === s.offers.length) { const m = k && CMO.shipFor(s.tiers, k, v); if (m) for (let j = 1; j <= Math.min(n, k); j++) out[j] = Math.min(out[j], v + w + m.price); return; } const o = s.offers[i]; for (let q = 0; q <= o.qty; q += o.lot) go(i + 1, k + q, v + q * o.price, w + q * o.price * o.vat); }; go(0, 0, 0, 0); return out; });
   let low = [0, ...Array(n).fill(Infinity)]; for (const c of cost) low = low.map((_, j) => Math.min(...c.slice(0, j + 1).map((x, k) => x + low[j - k])));
   const p = BEST.plans(sellers, n), last = p[p.length - 1]; if (Math.abs((last ? last.cost : 1e9) - Math.min(low[n], 1e9)) > 0.0051) wrong('lots', t, last && last.cost, low[n]);

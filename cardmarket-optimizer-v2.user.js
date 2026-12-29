@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket Optimizer v2
 // @namespace    kiki.cardmarket.optimizer
-// @version      4.5.1
+// @version      4.5.2
 // @description  One Piece cards on Cardmarket: cheapest cart for a want list, real version and post on every offer, best buy for several copies, card languages on and off, want lists as a deck builder.
 // @homepageURL  https://github.com/Kikimanox/card-market-extensions
 // @supportURL   https://github.com/Kikimanox/card-market-extensions/issues
@@ -1841,7 +1841,7 @@ const BEST = (() => {
    - card languages that are switched off never show, on any page of any game
    - every offer says which version it really is, with its picture and colour (the "all versions" page mixes them all
      under one picture); on top all versions with their usual price
-   - post under the price like on boosters, for 1 to 8 cards and one or more countries, and sorted by the real total
+   - post under the price like on boosters, for 1 to 10 cards and one or more countries, and sorted by the real total
    Post depends only on the seller's country, weight and value, so there is no request per offer. */
 const OFFERS = (() => {
   const { $, $$, S, W, esc, eur, num, money, plural, words, LANGS, ALSO, productOf } = CM, hidden = id => !EVERY && CM.hidden(id);
@@ -2015,7 +2015,7 @@ const OFFERS = (() => {
     const D = dests(), many = D.length > 1, now = S.sort && D.includes(S.sort) ? S.sort : S.sort ? D[0] : 0, open = !!$('details[open]', el);
     const box = (id, name) => `<label><input type="checkbox" data-dest="${id}" ${D.includes(id) ? 'checked' : ''}>${CM.flag(POST.SHORT[id] === 'SLO' ? 'SI' : POST.SHORT[id])}${name}</label>`;
     const top = [...new Set([home || D[0], ...(POST.NEAR[home] || []), ...D])], back = document.activeElement && el.contains(document.activeElement) && document.activeElement.matches('[data-cards]');
-    CM.put(el, `<span>I want</span><select data-cards aria-label="How many copies">${[1, 2, 3, 4, 5, 6, 7, 8].map(n => `<option value="${n}" ${S.cards === n ? 'selected' : ''}>${plural(n, 'card')}</option>`).join('')}</select><span>in</span><select data-cond aria-label="Worst condition">${WORST.map((n, i) => (i ? `<option value="${i}" ${S.minCond === i ? 'selected' : ''}>${i === 7 ? 'any condition' : i === 1 ? 'Mint' : `${n} or better`}</option>` : '')).reverse().join('')}</select><span>sent to</span>
+    CM.put(el, `<span>I want</span><select data-cards aria-label="How many copies">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<option value="${n}" ${S.cards === n ? 'selected' : ''}>${plural(n, 'card')}</option>`).join('')}</select><span>in</span><select data-cond aria-label="Worst condition">${WORST.map((n, i) => (i ? `<option value="${i}" ${S.minCond === i ? 'selected' : ''}>${i === 7 ? 'any condition' : i === 1 ? 'Mint' : `${n} or better`}</option>` : '')).reverse().join('')}</select><span>sent to</span>
       <details class="cm-drop" ${open ? 'open' : ''}><summary>${esc(words(D.map(d => POST.COUNTRIES[d])) || 'nowhere')}</summary><div>${top.map(id => box(id, POST.COUNTRIES[id])).join('')}<select data-more aria-label="Another country"><option value="">Another country…</option>${Object.entries(POST.COUNTRIES).filter(([id]) => !top.includes(+id)).sort((a, b) => (a[1] < b[1] ? -1 : 1)).map(([id, n]) => `<option value="${id}">${n}</option>`).join('')}</select></div></details>
       <span class="cm-by">Cheapest first by</span><span class="cm-sort" role="group" aria-label="Sort offers">${D.map(id => `<button type="button" data-sort="${id}" aria-pressed="${now === id}" class="${many ? 'cm-t' + tone(id) : ''}">card + post${many ? ` <i>${POST.SHORT[id]}</i>` : ''}</button>`).join('')}<button type="button" data-sort="0" aria-pressed="${!now}">card price</button></span>`);
     if (back) $('[data-cards]', el).focus();

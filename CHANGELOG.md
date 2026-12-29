@@ -1,5 +1,8 @@
 # Changelog
 
+## 4.5.2
+- "I want" on a card page goes up to 10 cards now (was 8), enough for a full set of DON!! cards.
+
 ## 4.5.1
 - Fixed: after installing, a page could wait forever for the script when the very first one was left too early. Versions, post
   and best buy only came with a reload.
