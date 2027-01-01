@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.6.0
+- **New button "Vanilla"** next to "card + post" and "card price": the list of offers just like Cardmarket shows it, in its own
+  order, without gold, post and version names, and with the amount boxes back on 1. "+50 offers" and "Load all" stay. The choice
+  is remembered until you press one of the other two.
+- Filters of the script for condition, sellers and single versions do not count in Vanilla. Card languages you switched off stay
+  hidden, they have their own switch in the navigation bar.
+- New versions are on GitHub's [releases page](https://github.com/Kikimanox/card-market-extensions/releases) now.
+
 ## 4.5.2
 - "I want" on a card page goes up to 10 cards now (was 8), enough for a full set of DON!! cards.
 

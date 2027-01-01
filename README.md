@@ -8,6 +8,7 @@
   <a href="#from-oplaytcg-to-cardmarket">Export for Cardmarket</a> ·
   <a href="#privacy">Privacy</a> ·
   <a href="#disclaimer">Disclaimer</a> ·
+  <a href="https://github.com/Kikimanox/card-market-extensions/releases">Releases</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="https://ko-fi.com/kikimanox"><b>Buy me a coffee</b></a>
 </p>
@@ -51,6 +52,8 @@ and every offer carries the picture, name and colour of its real version.
 ![Four versions of one card: base 0,52 €, alt art 100,88 €, reprint 0,45 €, another alt art 53,03 €](docs/images/versions.png)
 
 - **Post under every price**, for 1 to 10 copies and one or more countries. A small "up to 4" shows where the letter gets dearer.
+- **Just Cardmarket's list, please?** The button *Vanilla* next to the sorting shows the offers the way Cardmarket does, without
+  anything added. One click brings it all back.
 - **What sellers write is read.** "Playsets only" means four at once, reserved offers are never chosen, and a minimum order is
   pointed out before you buy.
 
@@ -122,7 +125,8 @@ The deck is only read, never changed.
 3. Reload Cardmarket or OPlayTCG.
 
 **Updates** come by themselves: Tampermonkey looks here for a newer version from time to time. To get one right away, open the
-link above again, or use *Check for userscript updates* in Tampermonkey's menu.
+link above again, or use *Check for userscript updates* in Tampermonkey's menu. What is new in each version, and older ones from
+4.5.2 on, are on the [releases page](https://github.com/Kikimanox/card-market-extensions/releases).
 
 ## Buy me a coffee
 
