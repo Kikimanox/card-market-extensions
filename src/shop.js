@@ -203,7 +203,7 @@ const SHOP = (() => {
 
   function tick(id, on) { pick.on[id] = on; marks.delete(id); chosen(); }
   async function start() {
-    if (!CM.loggedIn() || !$('main') || $('header a[href*="/Account"]')?.textContent.trim() === seller) return;
+    if (!$('main') || $('header a[href*="/Account"]')?.textContent.trim() === seller) return;
     from = OFFERS.sellerFrom(); tracked = $$('main [title],main [data-bs-original-title]').some(e => /Untracked shipping is not eligible/i.test(e.getAttribute('title') || e.getAttribute('data-bs-original-title') || ''));
     document.addEventListener('click', e => {
       const b = e.target.closest && e.target.closest('#cm-shop [data-sh],#cm-shop [data-only],#cm-shop [data-choose]'), r = !b && e.target.closest && e.target.closest('#cm-shop .cm-shrow');

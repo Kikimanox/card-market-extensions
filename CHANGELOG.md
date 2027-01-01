@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.7.0
+- **Cardmarket Optimizer v2 is locked until you log in to Cardmarket.** Without an account Cardmarket does not say who ships to
+  you, and there is no cart and no want list, so half of it never worked well. Logged out, every page now looks exactly like
+  Cardmarket made it and the script loads nothing. A small "Log in to use Optimizer v2" in the header is all you see.
+- After logging in everything is there at once, with your settings as they were.
+- Export for Cardmarket on OPlayTCG stays as it is. To open a list as a new want list you have to be logged in to Cardmarket.
+
 ## 4.6.0
 - **New button "Vanilla"** next to "card + post" and "card price": the list of offers just like Cardmarket shows it, in its own
   order, without gold, post and version names, and with the amount boxes back on 1. "+50 offers" and "Load all" stay. The choice

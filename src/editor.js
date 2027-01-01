@@ -426,7 +426,7 @@ const LISTS = (() => {
     if (a) return;
     a = document.createElement('p'); a.id = 'cm-back'; a.innerHTML = '<a href="#lists">Back to the new look</a>'; ($('.page-title-container') || $('main').firstElementChild).before(a);
   }
-  CM.ready(() => { if (CM.loggedIn()) { original(); addEventListener('hashchange', original); } });
+  CM.ready(() => { original(); addEventListener('hashchange', original); });
   CM.on(['lists'], () => PAGES.go());
   CM.on(['hide', 'asiaSets', 'near'], () => { if ($('#cm-list') && CAT.loaded) { seek(); draw(); } if ($('#cm-lists')) drawHome(); });
   return { remember, recall, make, fresh, get dirty() { return !!(E && plan().pages); }, _test: { get E() { return E; }, plan } };

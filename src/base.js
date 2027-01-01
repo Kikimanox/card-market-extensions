@@ -91,7 +91,7 @@ const CM = (() => {
   const S = Object.assign({}, DEFAULTS, load('cm:settings', {}));
   const heard = [];
   const on = (keys, f) => { heard.push([keys, f]); };
-  const tell = ch => heard.forEach(([k, f]) => { if (k === '*' || k.some(x => ch.includes(x))) { try { f(ch); } catch (e) { console.warn('cardmarket script', e); } } });
+  const tell = ch => member && heard.forEach(([k, f]) => { if (k === '*' || k.some(x => ch.includes(x))) { try { f(ch); } catch (e) { console.warn('cardmarket script', e); } } });
   const differs = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
   function set(patch) {
     const ch = Object.keys(patch).filter(k => differs(S[k], patch[k]));
@@ -112,9 +112,14 @@ const CM = (() => {
   const hiddenNames = () => SWITCHES.filter(isOff).map(s => s[1]);
   const asiaOff = () => S.asiaSets && hidden(7);
 
-  const ready = f => { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', f, { once: true }); else f(); };
-  // the cart link is in the header only when logged in
+  /* Everything here is for people with an account who are logged in. Without that Cardmarket does not say who ships to you,
+     and there are no want lists and no cart. So this is the one lock for all parts: what is handed to ready() only ever runs
+     for a member, and nobody else hears of a changed setting. The cart link is in the header only when logged in. */
+  const there = f => { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', f, { once: true }); else f(); };
   const loggedIn = () => !!document.querySelector('header a[href*="ShoppingCart"]');
+  let member = load('cm:in', 0) === 1; // while the page is still loading: as it was on the last one
+  there(() => { member = loggedIn(); if ($('header') && load('cm:in', 0) !== +member) save('cm:in', +member); });
+  const ready = f => there(() => { if (member) f(); });
   const game = () => location.pathname.split('/')[2] || '';
   const site = () => `${location.origin}/${location.pathname.split('/')[1] || 'en'}/${game() || 'OnePiece'}`;
 
@@ -141,7 +146,7 @@ const CM = (() => {
   }
   const put = (el, html) => { if (el && el._html !== html) { el.innerHTML = html; el._html = html; } };
   // from the first moment on; once the page is there the rules move behind the site's own ones, which win otherwise
-  const css = text => { const st = document.createElement('style'); st.textContent = text; (document.head || document.documentElement).append(st); ready(() => document.head.append(st)); return st; };
+  const css = text => { const st = document.createElement('style'); st.textContent = text; (document.head || document.documentElement).append(st); there(() => document.head.append(st)); return st; };
 
-  return { W, HOUR, DAY, $, $$, esc, num, eur, money, plural, sum, words, load, save, big, late, getText, flag, LANGS, ALSO, SWITCHES, MAIN, DEFAULTS, S, on, set, hidden, isOff, flip, shownLangs, hiddenNames, asiaOff, ready, loggedIn, game, site, keyed, put, css, productOf };
+  return { W, HOUR, DAY, $, $$, esc, num, eur, money, plural, sum, words, load, save, big, late, getText, flag, LANGS, ALSO, SWITCHES, MAIN, DEFAULTS, S, on, set, hidden, isOff, flip, shownLangs, hiddenNames, asiaOff, there, ready, loggedIn, get member() { return member; }, game, site, keyed, put, css, productOf };
 })();

@@ -111,7 +111,7 @@ off the cards you already have, and the rest becomes a want list:
 
 - **Copy the list** and paste it wherever you make a want list, one card per line, like `4 Nami EB05-055`.
 - **Open as new want list** opens Cardmarket in a new tab with name and list filled in. This needs *Cardmarket Optimizer v2*,
-  4.5.0 or newer. Nothing is created before you press the button there.
+  4.5.0 or newer, and you have to be logged in to Cardmarket. Nothing is created before you press the button there.
 - Your numbers are remembered for each deck. When the deck changes, what you own stays the same.
 
 The deck is only read, never changed.
@@ -122,7 +122,9 @@ The deck is only read, never changed.
 2. Open the script you want and press *Install*:
    - **[Cardmarket Optimizer v2](https://raw.githubusercontent.com/Kikimanox/card-market-extensions/main/cardmarket-optimizer-v2.user.js)**
    - **[OPlayTCG: Export for Cardmarket](https://raw.githubusercontent.com/Kikimanox/card-market-extensions/main/oplaytcg-cardmarket-export.user.js)**
-3. Reload Cardmarket or OPlayTCG.
+3. **Log in to Cardmarket.** Without an account Cardmarket does not say who ships to you, and there is no cart and no want list,
+   so *Cardmarket Optimizer v2* stays locked until you are logged in.
+4. Reload Cardmarket or OPlayTCG.
 
 **Updates** come by themselves: Tampermonkey looks here for a newer version from time to time. To get one right away, open the
 link above again, or use *Check for userscript updates* in Tampermonkey's menu. What is new in each version, and older ones from

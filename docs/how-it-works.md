@@ -112,6 +112,10 @@ The part behind the `#` is never sent to a server. The want list page fills its 
 and very long texts, and creates nothing by itself. Any other page could open such an address too, so it stays that way. The
 export window is laid out by the script's own styles and only takes colours, fonts and the big buttons from the site.
 
+## Only for members
+All parts start through one gate (`CM.ready` in `base.js`), and it only opens when somebody is logged in to Cardmarket. Logged out,
+no page is changed and nothing is loaded; `pages.js` only puts a hint into the header.
+
 ## Being a good guest
 Pages are opened one after the other with a pause of about two seconds and a longer rest now and then, never more than 200 in
 an hour. When Cardmarket asks for a human check or a login, everything stops, the page says so and what was found is kept.

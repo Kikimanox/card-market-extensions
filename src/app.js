@@ -2,7 +2,6 @@
 let OPT = null;
 const optimizer = () => {
   const ROUTE = '#optimizer-v2', TITLE = 'Optimizer v2 | Cardmarket', HOME = /\/OnePiece\/Wants\/?$/;
-  // the cart link is in the header only when logged in; logged out there is no button and no page
   const cartLink = document.querySelector('header a[href*="ShoppingCart"]');
   if (!cartLink) return;
 

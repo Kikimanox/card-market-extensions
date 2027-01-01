@@ -4,7 +4,7 @@
 const FIND = (() => {
   const { $, $$, S, esc, eur, plural } = CM;
   let box = null, input = null, at = -1, quiet = false;
-  const on = () => S.find && CM.game() === 'OnePiece' && CM.loggedIn();
+  const on = () => S.find && CM.game() === 'OnePiece';
   const cardUrl = c => `${CM.site()}/Cards/${CAT.slug(c.code ? `${c.name} ${c.code}` : c.name)}`;
   function hide() { if (box) box.hidden = true; document.documentElement.classList.remove('cm-finding'); at = -1; }
   function place() { const r = input.getBoundingClientRect(), w = Math.min(Math.max(r.width, 860), innerWidth - 24); box.style.top = `${r.bottom + 4}px`; box.style.width = `${w}px`; box.style.left = `${Math.max(12, Math.min(r.left, innerWidth - w - 12))}px`; }

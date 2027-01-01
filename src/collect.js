@@ -79,7 +79,7 @@ const CMC = (() => {
       if (r.status === 403 || challenged(html)) throw fail('check', MSG.check);
       if (!r.ok) throw fail('http', `${MSG.load} (Cardmarket answered ${r.status}.)`);
       const d = new DOMParser().parseFromString(html, 'text/html');
-      if (loggedOut(d) && CM.loggedIn()) throw fail('login', MSG.login); // offers can be read without a login, too; but not when it got lost
+      if (loggedOut(d)) throw fail('login', MSG.login); // it got lost while this page was open
       return d;
     }
     throw fail('slow', MSG.slow);

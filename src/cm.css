@@ -24,6 +24,7 @@ html.cm-own .parallax-mirror,html.cm-own .parallax-container{display:none!import
 /* header: quick language menu */
 #cm-quick{display:inline-block;position:relative;vertical-align:middle;text-align:left;text-transform:none}
 #cm-quick .cm-qbtn{display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 10px;border:1px solid #ffffff26;border-radius:4px;background:#ffffff0d;color:inherit;font-size:12px;cursor:pointer}
+#cm-lock{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 11px;border:1px solid #ffffff26;border-radius:4px;background:#ffffff0d;color:inherit;font-size:12px;text-transform:none;white-space:nowrap;vertical-align:middle;cursor:pointer}#cm-lock:hover{background:#ffffff1f}#cm-lock b{font-weight:500}#cm-lock:focus-visible{outline:2px solid var(--cm-acc);outline-offset:2px}
 #cm-quick .cm-qbtn:hover,#cm-quick .cm-qbtn[aria-expanded=true]{background:#ffffff1f}
 #cm-quick .cm-qbtn b{font-weight:500;margin-left:2px}
 #cm-quick .cm-qbtn.none .cut{display:none}
@@ -290,7 +291,7 @@ html.cm-wide #cm-editor{--w:2280px}html.cm-wide #cm-lists{--w:1840px}
 .cm-langs>div{display:flex;align-items:center;gap:10px;padding:7px 0}.cm-langs b{flex:1;font-weight:500}.cm-fix{white-space:nowrap}
 
 @media(max-width:1100px){.cm-edit{grid-template-columns:1fr}.cm-find{position:static;height:70vh}.cm-fr{grid-template-columns:1fr}}
-@media(max-width:760px){.cm-two,.cm-half{grid-template-columns:1fr;gap:16px}.cm-two nav{position:static;flex-direction:row;overflow-x:auto}.cm-two nav button{white-space:nowrap}.cm-set{flex-wrap:wrap;gap:8px}#cm-quick .cm-qbtn b{display:none}.cm-decks{grid-template-columns:1fr}#cm-mine{grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:30px 14px}#cm-bar{justify-content:flex-start}}
+@media(max-width:760px){.cm-two,.cm-half{grid-template-columns:1fr;gap:16px}.cm-two nav{position:static;flex-direction:row;overflow-x:auto}.cm-two nav button{white-space:nowrap}.cm-set{flex-wrap:wrap;gap:8px}#cm-quick .cm-qbtn b,#cm-lock b{display:none}.cm-decks{grid-template-columns:1fr}#cm-mine{grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:30px 14px}#cm-bar{justify-content:flex-start}}
 @media(max-width:1199px){.cm-take{right:calc(100% + 30px);padding:2px 9px;font-size:12px}}
 @media(max-width:991px){.cm-take{top:0;right:0;z-index:3;transform:none;padding:0 8px;border-radius:0 0 0 4px;font-size:11px}}
 @media(max-width:575px){#cm-nav-lists,#cm-nav-settings{display:none!important}}

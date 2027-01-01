@@ -8,7 +8,7 @@ const PAGES = (() => {
   // route: { name, when(): is it this page?, title, mount(box), unmount() }
   function add(route) { routes.push(route); }
   function go() {
-    const main = $('main'), next = main && CM.loggedIn() ? routes.find(r => r.when()) || null : null;
+    const main = $('main'), next = main ? routes.find(r => r.when()) || null : null;
     if (next === now) return;
     if (now) { if (now.unmount) now.unmount(); $('.cm-root', main)?.remove(); main.classList.remove('cm-taken'); if (now.was) document.title = now.was; }
     document.documentElement.classList.toggle('cm-own', !!next); if (now && !next) setTimeout(() => dispatchEvent(new Event('resize')), 0); // banners and carousels measure themselves again
@@ -33,6 +33,18 @@ const PAGES = (() => {
     li.innerHTML = `<a class="${esc(cart.className)}" href="${esc(href)}" title="${esc(title)}"><svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${ICONS[icon]}</svg><div class="line-height115 ms-md-2"><span class="d-none d-xl-block">${top}</span><span class="text-nowrap d-none d-sm-block small text-muted">${below}</span></div></a>`;
     li.addEventListener('click', e => { if (click && !e.ctrlKey && !e.metaKey && e.button === 0) { e.preventDefault(); click(); } });
     [cart.parentElement, $('#cmo-nav'), $('#cm-nav-lists')].filter(Boolean).pop().after(li);
+  }
+
+  /* ---------- not logged in: all of it is locked, this is the only thing one sees ---------- */
+  function locked() {
+    const at = $('#HamburgerMenu') || $('header nav.navbar'); if (!at || $('#cm-lock')) return;
+    const el = document.createElement('button'); el.id = 'cm-lock'; el.type = 'button'; el.title = 'Cardmarket Optimizer v2 is locked until you log in to Cardmarket. Nothing on this page was changed.';
+    el.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 11h14v9H5z"/><path d="M8 11V8a4 4 0 0 1 8 0v3M12 14.500v2"/></svg><b>Log in to use Optimizer v2</b>';
+    el.addEventListener('click', () => { // to Cardmarket's own login, whichever this page has
+      const seen = e => e.getClientRects().length > 0, pass = $$('input[type="password"]').find(seen), name = pass && pass.form && [...pass.form.elements].find(e => /^(text|email)$/.test(e.type) && seen(e)), link = $$('a[href*="/Login"]').find(seen);
+      if (pass) (name || pass).focus(); else if (link) link.click(); else scrollTo(0, 0);
+    });
+    at.prepend(el);
   }
 
   /* ---------- quick language menu ---------- */
@@ -128,7 +140,6 @@ const PAGES = (() => {
   });
   CM.on('*', () => { quick(); if (page()) settings(page()); wide(); });
   const wide = () => document.documentElement.classList.toggle('cm-wide', !!S.wide);
-  wide();
 
   /* The two small scripts from before 4.0.0 do the same as this one now. Their marks are hidden by cm.css; French cards
      would stay hidden by the old one even when French is switched on. */
@@ -143,7 +154,7 @@ const PAGES = (() => {
   }
 
   CM.ready(() => {
-    if (!CM.loggedIn()) { quick(); return; } // the language menu works without an account too
+    wide();
     const list = `${location.origin}/${location.pathname.split('/')[1] || 'en'}/OnePiece/Wants`;
     if (CM.game() === 'OnePiece') button('cm-nav-lists', 'lists', 'Want', 'lists', list, 'Your want lists');
     button('cm-nav-settings', 'settings', 'Special', 'settings', '#special-settings', 'Languages, post, versions and more', () => { location.hash = '#special-settings'; });
@@ -151,5 +162,6 @@ const PAGES = (() => {
     addEventListener('hashchange', go);
     setTimeout(go, 0); // after all pages have signed up
   });
+  CM.there(() => { if (!CM.member) locked(); });
   return { add, go, toggle, get current() { return now ? now.name : ''; } };
 })();
